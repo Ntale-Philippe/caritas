@@ -1,0 +1,20 @@
+# Vraies données : noms et téléphones de vraies personnes. Ne jamais enregistrer.
+*.xlsx
+*.xls
+*.xlsm
+*.csv
+*.ods
+~$*
+
+# Sauvegardes de l'appli (elles contiennent toute la fiche)
+[Ss]auvegarde*
+*.sauvegarde
+
+# Fichiers produits pour les essais, captures à trier
+/exports/
+/essais/
+
+# Outils locaux
+.omc/
+.claude/
+node_modules/
