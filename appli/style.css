@@ -1,0 +1,147 @@
+:root {
+  color-scheme: light;
+  --encre: #1a1a1a; --gris: #555; --trait: #c9c9c9; --clair: #f3f3f3;
+  --vert: #14663a; --vert-clair: #e4f3ea; --alerte: #fff4d6;
+  --fond: var(--encre); --texte: #fff;
+}
+.matin { --fond: #FAC775; --texte: #412402; }
+.midi { --fond: #993C1D; --texte: #fff; }
+.soir { --fond: #3C3489; --texte: #fff; }
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: #fff; color: var(--encre); font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-text-size-adjust: 100%; overscroll-behavior: none; }
+h1, h2, p, ol, ul { margin: 0; padding: 0; }
+h2 { font-size: 20px; line-height: 1.3; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+button:active { filter: brightness(.92); }
+:focus-visible { outline: 3px solid #1a5fd0; outline-offset: 2px; }
+[hidden] { display: none !important; }
+.icone { width: 28px; height: 28px; flex: none; }
+.signe { width: 16px; height: 16px; flex: none; }
+.signe.confirme { color: var(--vert); }
+
+#ecran { max-width: 640px; margin: 0 auto; min-height: 100%; }
+.page { padding: 16px 16px calc(24px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 16px; min-height: 100vh; min-height: 100dvh; }
+
+/* Boutons */
+.bouton { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 56px; padding: 10px 16px; border: 2px solid var(--encre); border-radius: 12px; background: #fff; font-size: 18px; font-weight: 600; text-align: center; }
+.bouton.fort { background: var(--encre); color: #fff; }
+.bouton.oui { background: var(--vert); border-color: var(--vert); color: #fff; }
+.bouton:disabled { opacity: .6; }
+.lien { min-height: 48px; padding: 8px 12px; border: 0; background: none; color: var(--encre); text-decoration: underline; text-underline-offset: 4px; align-self: center; }
+
+/* Messages */
+.message { display: flex; align-items: center; gap: 10px; padding: 12px; border-radius: 12px; background: var(--clair); }
+.message.bien { background: var(--vert-clair); color: var(--vert); font-weight: 600; }
+.message.alerte { background: var(--alerte); }
+.message > div { flex: 1; min-width: 0; text-align: left; }
+#proches:empty { display: none; }
+
+/* Haut de page neutre */
+.titre { display: flex; align-items: center; gap: 8px; margin-left: -8px; }
+.titre h1 { font-size: 22px; line-height: 1.25; }
+.rond { width: 48px; height: 48px; flex: none; display: grid; place-items: center; border: 0; border-radius: 12px; background: none; }
+
+/* Accueil */
+.date { font-size: 28px; line-height: 1.15; font-weight: 700; }
+.date::first-letter { text-transform: uppercase; }
+.sous-date { color: var(--gris); min-height: 22px; }
+.jours { display: flex; gap: 8px; overflow-x: auto; margin: 0 -16px; padding: 4px 16px 10px; scrollbar-width: thin; }
+.jour { flex: none; width: 74px; padding: 8px 4px; border: 2px solid var(--trait); border-radius: 12px; background: #fff; text-align: center; line-height: 1.2; }
+.jour b { display: block; font-size: 22px; }
+.jour .signes { display: flex; justify-content: center; gap: 4px; margin-top: 6px; }
+.jour[aria-pressed="true"] { border: 4px solid var(--encre); padding: 6px 2px; background: var(--clair); }
+.cases { display: grid; gap: 12px; }
+.case { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 92px; padding: 12px 16px; border: 0; border-radius: 16px; background: var(--fond); color: var(--texte); text-align: left; }
+.case .icone { width: 40px; height: 40px; }
+.case .nom { font-size: 24px; font-weight: 700; flex: 1; }
+.case .droite { text-align: right; min-width: 0; }
+.case .combien { display: block; font-size: 20px; font-weight: 700; }
+.case .etat { display: inline-flex; align-items: center; gap: 6px; }
+.case .signe.confirme { color: inherit; }
+.case .note { display: block; }
+.bas { margin-top: auto; display: grid; gap: 6px; text-align: center; }
+
+/* Écrans d'un repas : le haut garde la couleur */
+.repas { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; }
+.repas.fixe { height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
+.haut { flex: none; background: var(--fond); color: var(--texte); padding: calc(6px + env(safe-area-inset-top)) 12px 10px; }
+.haut .ligne { display: flex; align-items: center; gap: 6px; }
+.haut .quoi { flex: 1; min-width: 0; }
+.haut h1 { display: flex; align-items: center; gap: 8px; font-size: 24px; line-height: 1.15; }
+.haut .quand { font-size: 16px; }
+.haut .compteur { font-size: 52px; line-height: 1; font-weight: 800; font-variant-numeric: tabular-nums; text-align: right; }
+.haut .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 6px; }
+.haut .actions button { min-height: 48px; padding: 6px; border-radius: 10px; border: 2px solid var(--texte); background: transparent; color: var(--texte); font-weight: 600; }
+.haut .actions .fini { background: var(--texte); color: var(--fond); }
+.matin .haut .actions .fini { color: #fff; }
+.corps { flex: 1; padding: 20px 16px calc(24px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 16px; }
+
+/* Pointage */
+.recherche { flex: none; padding: 8px 12px 0; }
+.recherche input, .champ input { width: 100%; min-height: 52px; padding: 8px 14px; border: 2px solid var(--encre); border-radius: 12px; background: #fff; font-size: 20px; }
+.recherche input:focus-visible { outline: none; box-shadow: 0 0 0 1px var(--encre); }
+.bande { flex: none; display: flex; align-items: center; gap: 10px; min-height: 52px; margin: 6px 12px 0; padding: 0 0 0 12px; border-radius: 12px; background: var(--clair); line-height: 1.2; }
+.bande > span { flex: 1; min-width: 0; padding: 4px 8px 4px 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.bande.bien { background: var(--vert-clair); color: var(--vert); font-weight: 600; }
+.bande.alerte { background: var(--alerte); }
+.bande button { flex: none; min-width: 92px; min-height: 48px; margin: 2px; border: 2px solid currentColor; border-radius: 10px; background: #fff; font-weight: 700; }
+.resultats { flex: 1; min-height: 0; overflow-y: auto; margin-top: 6px; padding: 0 12px calc(16px + env(safe-area-inset-bottom)); overscroll-behavior: contain; }
+.personnes { list-style: none; }
+.personne { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 60px; padding: 6px 4px; border: 0; border-bottom: 1px solid var(--trait); background: #fff; text-align: left; line-height: 1.25; }
+.personne .qui { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.personne .nom { display: block; font-size: 18px; font-weight: 600; }
+.personne .info { color: var(--gris); }
+.personne .deja { display: inline-flex; align-items: center; gap: 6px; color: var(--vert); font-weight: 600; white-space: nowrap; }
+.personne.faite .nom { font-weight: 400; color: var(--gris); }
+.numero { flex: none; min-width: 36px; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+.retirer { flex: none; min-height: 48px; padding: 0 12px; border: 2px solid var(--encre); border-radius: 10px; background: #fff; font-weight: 600; }
+.resultats .bouton { margin-top: 16px; }
+.suite { padding: 12px 4px 0; color: var(--gris); }
+@media (max-height: 430px) {
+  .repas.fixe .haut { padding-bottom: 6px; }
+  .repas.fixe .haut h1 { font-size: 20px; }
+  .repas.fixe .haut .compteur { font-size: 40px; }
+  .repas.fixe .haut .actions { margin-top: 2px; }
+  .repas.fixe .recherche { padding-top: 6px; }
+  /* Clavier ouvert et lettres tapées : toute la place pour les noms. */
+  .repas.fixe.saisie .bande { display: none; }
+}
+
+/* Fin de liste */
+.total { text-align: center; }
+.total b { display: block; font-size: 104px; line-height: 1; font-weight: 800; font-variant-numeric: tabular-nums; }
+.total span { font-size: 22px; font-weight: 600; }
+.question { font-size: 22px; line-height: 1.3; font-weight: 700; text-align: center; }
+.centre { text-align: center; }
+.ecart { font-size: 30px; line-height: 1.2; font-weight: 800; text-align: center; }
+.champ { display: grid; gap: 6px; font-weight: 600; }
+.champ small { font-size: 16px; font-weight: 400; color: var(--gris); }
+.champ input.geant { font-size: 48px; text-align: center; min-height: 84px; font-weight: 700; }
+.choix { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; border: 0; margin: 0; padding: 0; }
+.choix legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
+.choix label { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 52px; border: 2px solid var(--trait); border-radius: 12px; }
+.choix label:has(:checked) { border-color: var(--encre); background: var(--clair); font-weight: 700; }
+.choix input { width: 22px; height: 22px; accent-color: var(--encre); }
+details { border: 2px solid var(--trait); border-radius: 12px; padding: 0 14px; }
+details[open] { padding-bottom: 14px; }
+details > div { display: grid; gap: 14px; }
+summary { min-height: 52px; display: flex; align-items: center; font-weight: 600; cursor: pointer; }
+summary::after { content: "+"; margin-left: auto; font-size: 26px; }
+details[open] summary::after { content: "–"; }
+
+/* Export */
+.fichier { padding: 14px; border: 2px solid var(--trait); border-radius: 12px; display: grid; gap: 10px; overflow-wrap: anywhere; }
+.fichier b { display: block; }
+.etapes { list-style: none; display: grid; gap: 12px; }
+.etapes li { display: flex; align-items: center; gap: 14px; font-size: 18px; }
+.dessin { width: 84px; height: 84px; flex: none; }
+.lignes { list-style: none; max-height: 34vh; overflow-y: auto; }
+.lignes li { padding: 8px 0; border-bottom: 1px solid var(--trait); }
+.bloc { display: grid; gap: 10px; padding-top: 16px; border-top: 1px solid var(--trait); }
+.accueil-vide { justify-content: center; text-align: center; }
+.accueil-vide .sous-date:empty { display: none; }
+.accueil-vide img { width: 112px; height: 112px; margin: 0 auto; border-radius: 24px; }
+.accueil-vide h1 { font-size: 28px; line-height: 1.2; }

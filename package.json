@@ -1,6 +1,11 @@
 {
-  "name": "repas-caritas",
+  "name": "repas-chauds",
   "private": true,
   "type": "module",
-  "scripts": { "test": "node --test tests/" }
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "version": "node outils/version.js",
+    "essayer": "node outils/essayer.js",
+    "telephone": "node outils/essayer.js --telephone"
+  }
 }

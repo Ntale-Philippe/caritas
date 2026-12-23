@@ -9,6 +9,9 @@
 # Sauvegardes de l'appli (elles contiennent toute la fiche)
 [Ss]auvegarde*
 *.sauvegarde
+# ...mais pas le code qui les fabrique
+!/appli/js/sauvegarde.js
+!/tests/sauvegarde.test.js
 
 # Fichiers produits pour les essais, captures à trier
 /exports/

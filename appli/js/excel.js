@@ -365,7 +365,7 @@ const remplacer = (zip, chemin, contenu) => zip.file(chemin, contenu, { createFo
 
 async function ouvrir(donnees, JSZip) {
   let zip;
-  try { zip = await JSZip.loadAsync(donnees); } catch {
+  try { zip = await JSZip.loadAsync(donnees, { checkCRC32: true }); } catch {
     throw new ErreurFiche("Ce fichier n'est pas une fiche Excel (.xlsx) lisible.");
   }
   const lire = (chemin) => zip.file(chemin)?.async('string');
