@@ -38,7 +38,7 @@ export async function ouvrirChrome(profil, telechargements) {
   const S = (m, p) => envoyer(m, p, sessionId);
   await Promise.all(['Page', 'Runtime', 'Log', 'DOM', 'Inspector'].map((d) => S(`${d}.enable`)));
   // Note l'heure du dernier changement à l'écran : l'appli ignore un appui trop rapproché.
-  await S('Page.addScriptToEvaluateOnNewDocument', { source: "window.__vu = 0; new MutationObserver((l) => { if (l.some((m) => m.target.id === 'ecran' || m.target.className === 'compteur')) window.__vu = performance.now(); }).observe(document, { childList: true, subtree: true });" });
+  await S('Page.addScriptToEvaluateOnNewDocument', { source: "{ const vrai = Date; const debut = vrai.now(); let voulu = '2026-12-23T10:00:00'; try { voulu = localStorage.getItem('essai-date') ?? voulu; } catch { /* page vide */ } const ecart = new vrai(voulu).getTime() - debut; window.Date = class extends vrai { constructor(...a) { if (a.length) super(...a); else super(vrai.now() + ecart); } static now() { return vrai.now() + ecart; } }; } window.__vu = 0; new MutationObserver((l) => { if (l.some((m) => m.target.id === 'ecran' || m.target.className === 'compteur')) window.__vu = performance.now(); }).observe(document, { childList: true, subtree: true });" });
   await envoyer('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: telechargements, eventsEnabled: true });
 
   const js = async (expression) => {

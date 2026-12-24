@@ -54,25 +54,39 @@ const JETONS = new RegExp(
   + '(\\$?[A-Z]{1,3}\\$?\\d+(?::\\$?[A-Z]{1,3}\\$?\\d+)?|\\$?[A-Z]{1,3}:\\$?[A-Z]{1,3}|\\$?\\d+:\\$?\\d+)(?![\\w(.])'
   + '|[A-Za-z_\\u00c0-\\uffff][\\w.\\u00c0-\\uffff]*|\\d[\\w.]*', 'g');
 
-/** Applique `fn(col, ligne, colFixe, ligneFixe)` à chaque bout de référence. */
+/** Applique `fn(col, ligne, colFixe, ligneFixe, bout)` à chaque bout de référence (bout : '', 'debut' ou 'fin'). */
 function changerRefs(formule, fn, garderFeuille = () => true) {
   return formule.replace(JETONS, (tout, feuille, ref) => {
     if (!ref || !garderFeuille(feuille)) return tout;
-    return (feuille ?? '') + ref.split(':').map((bout) => {
+    const bouts = ref.split(':');
+    let perdue = false;
+    const suite = bouts.map((bout, i) => {
       const [, cf, c, lf, l] = /^(\$?)([A-Z]*)(\$?)(\d*)$/.exec(bout);
       const fixeLigne = c ? lf : cf || lf;
-      const [nc, nl] = fn(c ? numero(c) : null, l ? +l : null, !!(c && cf), !!fixeLigne);
+      const [nc, nl] = fn(c ? numero(c) : null, l ? +l : null, !!(c && cf), !!fixeLigne, bouts.length < 2 ? '' : i ? 'fin' : 'debut');
+      if (nc === ENLEVEE) perdue = true;
       return (c ? cf + lettres(nc) : '') + (l ? (c ? lf : cf || lf) + nl : '');
-    }).join(':');
+    });
+    if (!perdue && suite.length > 1) {
+      const [d, f] = suite.map((x) => /^\$?([A-Z]*)/.exec(x)[1]).map((x) => (x ? numero(x) : 0));
+      const [d0, f0] = bouts.map((x) => /^\$?([A-Z]*)/.exec(x)[1]).map((x) => (x ? numero(x) : 0));
+      perdue = d > f && d0 <= f0; // toute la plage a été enlevée
+    }
+    return perdue ? '#REF!' : (feuille ?? '') + suite.join(':');
   });
 }
 
+const ENLEVEE = -1;
 const COL_MAX = 16384;
 const LIGNE_MAX = 1048576;
-const decaler = (op) => (c, l) => [
+const decaler = (op) => (op.n < 0 ? (c, l, _, __, bout) => {
+  if (c === null || c < op.a) return [c, l];
+  if (c >= op.a - op.n) return [c + op.n, l];
+  return [bout === 'debut' ? op.a : bout === 'fin' ? op.a - 1 : ENLEVEE, l];
+} : (c, l) => [
   c !== null && op.sens === 'col' && c >= op.a ? Math.min(c + op.n, COL_MAX) : c,
   l !== null && op.sens === 'ligne' && l >= op.a ? Math.min(l + op.n, LIGNE_MAX) : l,
-];
+]);
 
 // ---------------------------------------------------------------- la feuille
 
@@ -180,10 +194,7 @@ class Feuille {
 
   /** Insère `n` colonnes ou lignes vides à la position `a`, comme le ferait Excel. */
   inserer(sens, a, n) {
-    const op = { sens, a, n };
-    const bouger = decaler(op);
     this.detacherFormules();
-    this.operations.push(op);
     const decalerMap = (map) => new Map([...map].map(([k, v]) => [k >= a ? k + n : k, v]));
     if (sens === 'ligne') this.lignes = decalerMap(this.lignes);
     for (const ligne of this.lignes.values()) {
@@ -191,6 +202,32 @@ class Feuille {
         ligne.cellules = decalerMap(ligne.cellules);
         ligne.a = ligne.a.replace(/spans="(\d+):(\d+)"/, (_, x, y) => `spans="${x}:${+y >= a - 1 ? +y + n : y}"`);
       }
+    }
+    this.suivre({ sens, a, n });
+  }
+
+  /** Enlève `n` colonnes à partir de `a`, comme le ferait Excel. Les fusions sont à refaire après. */
+  retirerColonnes(a, n) {
+    this.detacherFormules();
+    for (const ligne of this.lignes.values()) {
+      ligne.cellules = new Map([...ligne.cellules].filter(([c]) => c < a || c >= a + n).map(([c, k]) => [c >= a ? c - n : c, k]));
+      ligne.a = ligne.a.replace(/\s+spans="[^"]*"/, '');
+    }
+    this.avant = this.avant.replace(/<cols>([\s\S]*?)<\/cols>/, (_, dedans) => {
+      const defs = [...dedans.matchAll(/<col\b([^>]*?)\/>/g)].map((m) => {
+        const [min, max] = ['min', 'max'].map((x) => +attribut(m[1], x));
+        return { min: min < a ? min : Math.max(min, a + n) - n, max: max < a ? max : Math.max(max, a + n - 1) - n, reste: m[1].replace(/\s+(min|max)="\d+"/g, '') };
+      }).filter((d) => d.min <= d.max);
+      return defs.length ? `<cols>${defs.map((d) => `<col min="${d.min}" max="${d.max}"${d.reste}/>`).join('')}</cols>` : '';
+    });
+    this.suivre({ sens: 'col', a, n: -n });
+  }
+
+  /** Répercute un ajout ou un retrait sur toutes les références de la feuille. */
+  suivre(op) {
+    const bouger = decaler(op);
+    this.operations.push(op);
+    for (const ligne of this.lignes.values()) {
       for (const k of ligne.cellules.values()) {
         if (k.x && k.x.includes('<f')) {
           k.x = k.x.replace(F_RE, (_, at, f) => {
@@ -201,9 +238,15 @@ class Feuille {
         }
       }
     }
+    const zone = (v) => changerRefs(v, bouger).replace(/#REF!/g, '').replace(/\s+/g, ' ').trim();
     const zones = (s) => s
-      .replace(/\b(ref|sqref|activeCell|topLeftCell)="([^"]*)"/g, (_, nom, v) => `${nom}="${changerRefs(v, bouger)}"`)
-      .replace(/(<xm:sqref>)([^<]*)/g, (_, b, v) => b + changerRefs(v, bouger))
+      .replace(/<(conditionalFormatting|dataValidation)\b([^>]*?)(?:\/>|>[\s\S]*?<\/\1>)/g, (tout, _, at) => (zone(attribut(at, 'sqref') ?? 'A1') ? tout : ''))
+      .replace(/<dataValidations\b([^>]*)>([\s\S]*?)<\/dataValidations>/g, (_, at, dedans) => {
+        const n = (dedans.match(/<dataValidation\b/g) ?? []).length;
+        return n ? `<dataValidations${at.replace(/\bcount="\d+"/, `count="${n}"`)}>${dedans}</dataValidations>` : '';
+      })
+      .replace(/\b(ref|sqref|activeCell|topLeftCell)="([^"]*)"/g, (_, nom, v) => `${nom}="${zone(v) || lettres(op.a) + (/\d+/.exec(v)?.[0] ?? 1)}"`)
+      .replace(/(<xm:sqref>)([^<]*)/g, (_, b, v) => b + (zone(v) || `${lettres(op.a)}1`))
       .replace(/<(formula[12]?)>([\s\S]*?)<\/\1>/g, (_, b, f) => `<${b}>${changerRefs(f, bouger, (q) => !q)}</${b}>`);
     this.avant = zones(this.avant);
     this.apres = zones(this.apres);
@@ -438,6 +481,13 @@ export async function lireFiche(donnees, JSZip) {
 
 // ---------------------------------------------------------------- l'export
 
+/** Une date écrite comme du texte dans `modele` reste du texte, sinon Excel montrerait un nombre. */
+function poserDate(f, plan, c, iso, decalageDates, modele = c) {
+  const l = plan.ligneDates;
+  if (f.valeur(l, modele).trim() && Number.isNaN(f.nombre(l, modele))) f.poserTexte(l, c, iso.split('-').reverse().join('/'));
+  else f.poser(l, c, `<v>${isoVersSerie(iso) - decalageDates}</v>`);
+}
+
 function ajouterJour(f, plan, iso, decalageDates) {
   const modele = plan.dernierRepas - 2;
   const a = plan.dernierRepas + 1;
@@ -448,8 +498,9 @@ function ajouterJour(f, plan, iso, decalageDates) {
     const m = ligne.cellules.get(modele + k);
     if (!m) continue;
     if (l === plan.ligneRepas) ligne.cellules.set(a + k, { ...m });
-    else f.poser(l, a + k, l === plan.ligneDates && k === 0 ? `<v>${isoVersSerie(iso) - decalageDates}</v>` : null, { style: f.style(l, modele + k) });
+    else f.poser(l, a + k, null, { style: f.style(l, modele + k) });
   }
+  poserDate(f, plan, a, iso, decalageDates, modele);
   // Le titre s'étend jusqu'au nouveau jour, et la nouvelle date est fusionnée comme les autres.
   const suite = fusions.map((x) => ({ ...x }));
   for (const x of suite) {
@@ -463,6 +514,22 @@ function ajouterJour(f, plan, iso, decalageDates) {
   plan.jours.set(iso, Object.fromEntries(REPAS.map((r) => [r, veille[r] + 3])));
   plan.dernierRepas += 3;
   plan.col.total += 3;
+}
+
+/** Enlève les `n` derniers jours. */
+function enleverJours(f, plan, n) {
+  const k = n * 3;
+  const a = plan.dernierRepas - k + 1;
+  const suite = [];
+  for (const x of f.fusions()) {
+    const c1 = x.c1 < a ? x.c1 : Math.max(x.c1, a + k) - k;
+    const c2 = x.c2 < a ? x.c2 : Math.max(x.c2, a + k - 1) - k;
+    if (c1 <= c2 && (c1 < c2 || x.l1 < x.l2)) suite.push({ ...x, c1, c2 });
+  }
+  f.retirerColonnes(a, k);
+  f.ecrireFusions(suite);
+  plan.dernierRepas -= k;
+  plan.col.total -= k;
 }
 
 /** « 0812345678 » ou « +243 812 345 678 » -> 812345678, comme dans la fiche. */
@@ -586,7 +653,7 @@ async function repercuter(classeur) {
     if (!xml) continue;
     for (const op of f.operations) {
       const balise = op.sens === 'col' ? 'col' : 'row';
-      xml = xml.replace(new RegExp(`(<xdr:${balise}>)(\\d+)(</xdr:${balise}>)`, 'g'), (_, a, n, c) => a + (+n >= op.a - 1 ? +n + op.n : n) + c);
+      xml = xml.replace(new RegExp(`(<xdr:${balise}>)(\\d+)(</xdr:${balise}>)`, 'g'), (_, a, n, c) => a + (+n >= op.a - 1 ? Math.max(+n + op.n, op.a - 1) : n) + c);
     }
     remplacer(zip, chemin, xml);
   }
@@ -600,9 +667,43 @@ async function repercuter(classeur) {
  */
 export async function ecrireFiche(donnees, { personnes, repas }, JSZip) {
   const classeur = await ouvrir(donnees, JSZip);
-  const { zip, f, plan, ppl, decalageDates } = classeur;
-  f.detacherFormules();
+  classeur.f.detacherFormules();
+  return completer(classeur, personnes, repas);
+}
 
+/**
+ * Prépare la fiche d'un autre mois à partir de celle-ci : mêmes personnes, dates du
+ * nouveau mois, repas vides, jours ajoutés ou enlevés à la fin.
+ * @returns {Promise<Uint8Array>}
+ */
+export async function creerMois(donnees, { personnes, mois }, JSZip) {
+  const classeur = await ouvrir(donnees, JSZip);
+  const { f, plan, decalageDates } = classeur;
+  f.detacherFormules();
+  for (const [l, ligne] of f.lignes) {
+    if (l < plan.premiere || l >= plan.ligneTotal) continue;
+    for (const [c, k] of ligne.cellules) if (c >= plan.premierRepas && c <= plan.dernierRepas && k.x !== null) f.poser(l, c, null);
+  }
+
+  const voulus = joursDuMois(mois);
+  const cols = [...plan.jours.values()].sort((a, b) => Math.min(...Object.values(a)) - Math.min(...Object.values(b)));
+  const trop = cols.length - voulus.length;
+  if (trop > 0) {
+    enleverJours(f, plan, trop);
+    cols.length = voulus.length;
+  }
+  plan.mois = mois;
+  plan.jours = new Map(cols.map((x, i) => [voulus[i], x]));
+  for (const [iso, x] of plan.jours) {
+    const c = Math.min(...Object.values(x));
+    poserDate(f, plan, c, iso, decalageDates);
+    for (const k of [1, 2]) if (f.valeur(plan.ligneDates, c + k).trim()) f.poser(plan.ligneDates, c + k, null); // date répétée sur les 3 cases
+  }
+  return completer(classeur, personnes, {});
+}
+
+async function completer(classeur, personnes, repas) {
+  const { zip, f, plan, ppl, decalageDates } = classeur;
   for (const iso of joursDuMois(plan.mois)) {
     if (plan.jours.has(iso)) continue;
     ajouterJour(f, plan, iso, decalageDates);
@@ -616,6 +717,9 @@ export async function ecrireFiche(donnees, { personnes, repas }, JSZip) {
     .filter((c) => f.nombre(l, c) === 1).map((c) => f.style(l, c));
   let secours = null;
   for (let l = plan.derniere; l >= plan.premiere && secours === null; l--) secours = plusFrequent(unsDe(l));
+  // Mois encore vide : on prend l'allure des cases de repas déjà là.
+  const colonnesRepas = [...plan.jours.values()].flatMap((j) => REPAS.map((r) => j[r]));
+  for (let l = plan.derniere; l >= plan.premiere && secours === null; l--) secours = plusFrequent(colonnesRepas.map((c) => f.style(l, c)));
 
   for (const [iso, cols] of plan.jours) for (const r of REPAS) {
     const avant = pointages.get(`${iso}|${r}`) ?? new Set();

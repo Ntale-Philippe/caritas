@@ -1,6 +1,6 @@
 // Garde toute l'appli sur l'appareil pour qu'elle marche sans internet.
 // VERSION est calculée par « npm run version » à chaque changement de fichier.
-const VERSION = '495288cb77';
+const VERSION = 'cd4d24a09f';
 const FICHIERS = [
   './', 'style.css', 'manifest.webmanifest', 'lib/jszip.min.js',
   'js/app.js', 'js/excel.js', 'js/icones.js', 'js/recherche.js', 'js/sauvegarde.js', 'js/stockage.js',

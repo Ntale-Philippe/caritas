@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { lireFiche, ecrireFiche, joursDuMois, REPAS, ErreurFiche, lettres } from '../appli/js/excel.js';
+import { lireFiche, ecrireFiche, creerMois, joursDuMois, REPAS, ErreurFiche, lettres } from '../appli/js/excel.js';
 import { fabriquerFiche, JSZip } from './fiche-inventee.js';
 
 const racine = new URL('../', import.meta.url);
@@ -160,7 +160,87 @@ for (const [nom, origine] of FICHES) {
     assert.equal(g.personnes.at(-1).no, '415');
     assert.equal(total(g), avant);
   });
+
+  test(`${nom} : créer janvier, février et mars : mêmes personnes, aucun repas, bonnes dates`, async () => {
+    const dec = await lireFiche(origine, JSZip);
+    dec.personnes.push({ id: 'N1', nom: 'PERSONNE INVENTEE', sexe: 'F', age: '29', qualite: 'INFIRMIERE', tel: '0800000999' });
+    const sans = (p) => p.map(({ id, ligne, no, age, tel, ...x }) => x);
+    let fichier = origine;
+    let gens = dec.personnes;
+    for (const [mois, jours, premier] of [['2027-01', 31, 46388], ['2027-02', 28, 46419], ['2027-03', 31, 46447], ['2028-02', 29, 46784], ['2028-04', 30, 46844]]) {
+      fichier = await creerMois(fichier, { personnes: gens, mois }, JSZip);
+      const f = await lireFiche(fichier, JSZip);
+      assert.equal(f.mois, mois);
+      assert.equal(total(f), 0);
+      assert.deepEqual(f.etranges, []);
+      assert.equal(f.personnes.length, 336);
+      assert.ok(JSON.stringify(sans(f.personnes)) === JSON.stringify(sans(dec.personnes)), 'mêmes personnes, même ordre');
+      const b = await brut(fichier);
+      const T = 7 + jours * 3 + 1;
+      for (let j = 0; j < jours; j++) assert.equal(b.v(`${lettres(8 + j * 3)}6`), premier + j);
+      assert.match(b.cellules.get(`${lettres(T)}8`).x, new RegExp(`SUM\\(H8:${lettres(T - 1)}8\\)`));
+      assert.equal(Math.max(...[...b.cellules.values()].filter((k) => k.l === 7 && k.x).map((k) => k.c)), T, 'TOTAL juste après le dernier jour');
+      verifierTotaux(b, 336);
+      assert.ok(!b.xml.includes('#REF!') && !/NaN|undefined/.test(b.xml));
+      const fusions = [...b.xml.matchAll(/<mergeCell ref="([A-Z]+)(\d+):([A-Z]+)(\d+)"/g)].map((m) => [colNum(m[1]), +m[2], colNum(m[3]), +m[4]]);
+      assert.equal(fusions.filter(([c1, l1, c2]) => l1 === 6 && c1 >= 8 && c2 === c1 + 2 && c2 < T).length, jours, 'une date fusionnée par jour');
+      assert.ok(fusions.every(([c1, , c2]) => c1 <= c2 && c2 <= T));
+      const cols = b.xml.match(/<col [^>]*>/g).map((d) => [+/min="(\d+)"/.exec(d)[1], +/max="(\d+)"/.exec(d)[1]]);
+      cols.forEach(([x, y], i) => assert.ok(x <= y && (!i || x > cols[i - 1][1]), 'largeurs dans l\'ordre'));
+
+      // Le nouveau mois se pointe et se télécharge comme les autres.
+      const g = structuredClone(f);
+      const dernier = joursDuMois(mois).at(-1);
+      g.repas[dernier].soir = [g.personnes[0].id, g.personnes[335].id];
+      const sortie = await ecrireFiche(fichier, g, JSZip);
+      const c = await brut(sortie);
+      verifierTotaux(c, 336);
+      assert.equal(c.v(`${lettres(T)}5`), 2);
+      assert.match(c.cellules.get(`${lettres(T - 1)}343`).a, /s="/, 'la case pointée garde un cadre');
+      assert.deepEqual((await lireFiche(sortie, JSZip)).repas[dernier].soir, g.repas[dernier].soir);
+      gens = f.personnes;
+    }
+    // Décembre n'a pas bougé.
+    assert.equal(total(await lireFiche(origine, JSZip)), total(dec));
+  });
 }
+
+test('enlever des jours : images, noms définis, autres feuilles et zones suivent', async () => {
+  const o = await modifier(await modifier(FICHES[0][1], (x) => x.replace('<c r="A1" ', '<c r="B1"><f>SUM(PPL!H8:CS8)</f><v>0</v></c><c r="C1"><f>PPL!CS9</f><v>0</v></c><c r="A1" '), 'xl/worksheets/sheet1.xml'),
+    (x) => x.replace('<pageMargins', '<conditionalFormatting sqref="CQ8:CS20"><cfRule type="expression" priority="1"><formula>CQ8=1</formula></cfRule></conditionalFormatting><conditionalFormatting sqref="H8:CS20"><cfRule type="expression" priority="2"><formula>H8=1</formula></cfRule></conditionalFormatting><pageMargins'));
+  const b = await brut(await creerMois(o, { personnes: (await lireFiche(o, JSZip)).personnes, mois: '2027-02' }, JSZip));
+  assert.ok(b.wb.includes('PPL!$CN$416'), 'nom défini sur le total');
+  const autre = await b.zip.file('xl/worksheets/sheet1.xml').async('string');
+  assert.ok(autre.includes('<f>SUM(PPL!H8:CM8)</f>') && autre.includes('<f>#REF!</f>'));
+  assert.deepEqual([...b.xml.matchAll(/<conditionalFormatting sqref="([^"]*)"/g)].map((m) => m[1]), ['H8:CM20']);
+  const d = await b.zip.file('xl/drawings/drawing1.xml').async('string');
+  assert.deepEqual([...d.matchAll(/<xdr:col>(\d+)</g)].map((m) => +m[1]), [1, 2, 91, 92]);
+});
+
+test('dates en texte ou répétées sur les 3 cases : toujours bien écrites', async () => {
+  const lettre = (n) => lettres(n);
+  const texte = await modifier(FICHES[0][1], (x) => x.replace(/<c r="([A-Z]+6)" s="6"><v>(\d+)<\/v><\/c>/g, (_, ref, n) => `<c r="${ref}" s="5" t="inlineStr"><is><t>${String(+n - 46356).padStart(2, '0')}/12/2026</t></is></c>`));
+  const trois = await modifier(FICHES[0][1], (x) => x.replace(/<c r="([A-Z]+)6" s="6"><v>(\d+)<\/v><\/c><c r="([A-Z]+6)" s="6"\/><c r="([A-Z]+6)" s="6"\/>/g, '<c r="$16" s="6"><v>$2</v></c><c r="$3" s="6"><v>$2</v></c><c r="$4" s="6"><v>$2</v></c>'));
+  for (const [quoi, o] of [['texte', texte], ['trois', trois]]) {
+    let f = await lireFiche(o, JSZip);
+    let fichier = o;
+    for (const mois of ['2027-02', '2027-03']) {
+      fichier = await creerMois(fichier, { personnes: f.personnes, mois }, JSZip);
+      f = await lireFiche(fichier, JSZip);
+      assert.equal(f.mois, mois);
+      const b = await brut(fichier);
+      for (let j = 0; j < joursDuMois(mois).length; j++) assert.equal(b.cellules.get(`${lettre(8 + j * 3)}6`).x.includes('<t'), quoi === 'texte');
+    }
+  }
+});
+
+test('enlever des jours : listes de choix et vue défilée restent justes', async () => {
+  const o = await modifier(FICHES[0][1], (x) => x.replace('topLeftCell="G8"', 'topLeftCell="CP8"').replace('<pageMargins', '<dataValidations count="2"><dataValidation type="whole" sqref="CQ8:CS20"/><dataValidation type="whole" sqref="H8:J20"><formula1>1</formula1></dataValidation></dataValidations><pageMargins'));
+  const { personnes } = await lireFiche(o, JSZip);
+  const b = await brut(await creerMois(o, { personnes, mois: '2027-02' }, JSZip));
+  assert.match(b.xml, /<dataValidations count="1"><dataValidation type="whole" sqref="H8:J20"><formula1>1<\/formula1><\/dataValidation><\/dataValidations>/);
+  assert.match(b.xml, /topLeftCell="CN8"/);
+});
 
 test('un export réimporté puis réexporté est stable', async () => {
   const un = await ecrireFiche(FICHES[0][1], await lireFiche(FICHES[0][1], JSZip), JSZip);

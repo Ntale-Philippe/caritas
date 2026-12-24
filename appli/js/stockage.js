@@ -54,6 +54,18 @@ export const enregistrerFiche = (fiche, donnees, listes) =>
     r.put({ nom: 'mois', valeur: fiche.mois });
   });
 
+/** Enregistre un mois tout neuf, seulement s'il n'existe pas, ou s'il est encore vide avec `refaire`. */
+export const preparerFiche = (fiche, donnees, refaire) =>
+  transaction(['fiches', 'fichiers', 'listes', 'reglages'], 'readwrite', async (f, d, l, r) => {
+    const deja = await attendre(f.get(fiche.mois));
+    const listes = await attendre(l.index('mois').getAll(fiche.mois));
+    if (deja && (!refaire || listes.some((x) => x.ids.length) || deja.personnes.some((p) => !p.ligne))) return false;
+    f.put(fiche);
+    d.put({ mois: fiche.mois, donnees });
+    r.put({ nom: 'mois', valeur: fiche.mois });
+    return true;
+  });
+
 export const modifierFiche = (mois, fn) => transaction(['fiches'], 'readwrite', async (f) => {
   const fiche = await attendre(f.get(mois));
   fn(fiche);

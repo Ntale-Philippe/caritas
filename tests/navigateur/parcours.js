@@ -33,7 +33,7 @@ const photo = (n) => c.photo(join(photos, `${n}.png`));
 const voir = async (t) => c.jusqua(`document.body.innerText.replace(/\\s+/g,' ').includes(${JSON.stringify(t)})`, t);
 const compteur = () => c.js("+document.querySelector('.compteur').textContent");
 const pointer = async (nom) => { const n = await compteur(); await c.js("document.querySelector('#nom').focus()"); await c.taper(nom); await c.toucher(nom); await c.jusqua(`+document.querySelector('.compteur').textContent === ${n + 1}`, `${nom} pointé`); };
-const jour = async (n) => { await c.js(`document.querySelectorAll('.jour')[${n - 1}].scrollIntoView({inline:'center'})`); await c.toucher(`css:.jour:nth-child(${n})`); };
+const jour = async (n) => { await c.jusqua(`document.querySelector(".jour:nth-child(${n})")`, `jour ${n}`); await c.js(`document.querySelectorAll('.jour')[${n - 1}].scrollIntoView({inline:'center'})`); await c.toucher(`css:.jour:nth-child(${n})`); };
 /** Rien ne dépasse sur le côté, textes ≥ 16 px, boutons ≥ 48 px. */
 const lisible = async (ou) => {
   const d = await c.js(`(() => { const r = []; if (document.documentElement.scrollWidth > innerWidth) r.push('déborde ' + document.documentElement.scrollWidth);
@@ -42,39 +42,44 @@ const lisible = async (ou) => {
       if (e.matches('button,summary,select,input:not([type=radio]),.choix label') && e.getBoundingClientRect().height < 47.5) r.push('trop bas: ' + (e.innerText || e.id)); } return [...new Set(r)]; })()`);
   assert.deepEqual(d, [], ou);
 };
-const choisirMois = (m) => c.js(`(() => { const e = document.querySelector('#mois'); e.value = '${m}'; if (e.value !== '${m}') throw new Error('mois absent'); })()`);
+const choisirMois = (m) => c.toucher(`css:.mois [data-valeur="${m}"]`);
+const moisChoisi = () => c.js("document.querySelector('.mois [aria-pressed=true]').dataset.valeur");
 /** Dépose le fichier, pour le bon mois, et confirme. */
-const deposer = async (f) => { await choisirMois('2026-12'); await c.choisir('Choisir le fichier Excel', f); await c.toucher('Oui, je confirme'); };
+const deposer = async (f) => { await choisirMois('2026-12'); await c.choisir('Choisir le fichier de décembre 2026', f); await c.toucher('Oui, je confirme'); };
 const visible = (sel) => c.js(`(() => { const z = document.querySelector('.resultats').getBoundingClientRect(); return [...document.querySelectorAll(${JSON.stringify(sel)})].filter((e) => { const r = e.getBoundingClientRect(); return r.top >= z.top - 1 && r.bottom <= Math.min(z.bottom, innerHeight) + 1; }).length; })()`);
 
 try {
   await c.taille(360, 740);
-  await etape('première ouverture : le mois, puis un seul bouton', async () => {
+  await etape('première ouverture : une case par mois, puis un seul bouton', async () => {
     await c.aller(URL_APPLI);
     await voir('Dépose ici le fichier Excel du mois de :');
     assert.equal(await c.js("document.querySelectorAll('.bouton').length"), 1);
-    assert.equal(await c.js("document.querySelector('#mois').value"), new Date().toLocaleDateString('sv').slice(0, 7), 'le mois en cours est proposé');
+    assert.equal(await moisChoisi(), '2026-12', 'le mois en cours est proposé');
+    assert.equal(await c.js("document.querySelectorAll('.mois button').length"), 12);
+    await c.toucher('css:.suivante'); await voir('2027'); await c.toucher('css:[aria-label="Année 2026"]');
+    await voir('Choisir le fichier de décembre 2026');
+    assert.ok(await c.js("document.querySelector('[data-action=choisir]').getBoundingClientRect().bottom <= innerHeight"), 'bouton visible sans faire défiler');
     await voir('prête à marcher sans internet');
     await lisible('première ouverture');
     await photo('01-premiere-ouverture');
   });
   await etape('mauvais fichier : message simple', async () => {
     const f = join(tmp, 'faux.xlsx'); writeFileSync(f, 'bonjour');
-    await c.choisir('Choisir le fichier Excel', f);
+    await c.choisir('Choisir le fichier de', f);
     await voir("n'est pas une fiche Excel");
   });
   await etape('mauvais mois : prévenu avant de travailler', async () => {
     await choisirMois('2026-10');
-    await c.choisir('Choisir le fichier Excel', fiche);
+    await c.choisir("Choisir le fichier d'octobre 2026", fiche);
     await voir("Tu as choisi le mois d'octobre 2026, mais ce fichier est celui du mois de décembre 2026.");
     await lisible('mauvais mois');
     await photo('03-mauvais-mois');
     await c.toucher('Choisir un autre fichier');
-    assert.equal(await c.js("document.querySelector('#mois').value"), '2026-10');
+    assert.equal(await moisChoisi(), '2026-10');
   });
   await etape('déposer la fiche : confirmer le fichier et le mois', async () => {
     await choisirMois('2026-12');
-    await c.choisir('Choisir le fichier Excel', fiche);
+    await c.choisir('Choisir le fichier de', fiche);
     await voir("Tu confirmes que c'est avec ce fichier que nous allons travailler pour le mois de décembre 2026 ?");
     await voir('fiche-inventee.xlsx'); await voir('335 personnes');
     await lisible('confirmer le fichier');
@@ -194,6 +199,11 @@ try {
   const lesNoms = () => c.js("[...document.querySelectorAll('.personne .nom')].map((e) => e.textContent)");
   await etape('63 pointés, 64 sur le papier : vérifier la liste dans l\'ordre, ajouter, confirmer', async () => {
     const t = Date.now(); let n = 6;
+    if (process.env.COURT) { // mise au point seulement : les noms sont écrits directement
+      const suite = []; for (let i = 160; n < 63; i++, n++) { suite.push(`L${8 + i}`); attendus.push(nomInvente(i)); }
+      await c.js(`import('./js/stockage.js').then((s) => s.modifierListe('2026-12-22|midi', (l) => { for (const id of ${JSON.stringify(suite)}) s.pointerDans(l, id); }))`);
+      await c.recharger();
+    }
     for (let i = 160; n < 63; i++, n++) { await pointer(nomInvente(i)); attendus.push(nomInvente(i)); }
     console.log(`   57 noms de suite en ${Math.round((Date.now() - t) / 1000)} s (dont l'attente contre le double appui)`);
     await c.toucher("J'ai terminé");
@@ -286,9 +296,9 @@ try {
   });
   let sauvegarde;
   await etape('sauvegarder', async () => {
-    await c.toucher('Autres fiches et sauvegarde');
-    await lisible('autres');
-    await photo('21-autres-fiches');
+    await c.toucher('Sauvegarde');
+    await lisible('sauvegarde');
+    await photo('21-sauvegarde');
     await c.toucher('Sauvegarder');
     await voir('contient des noms et des numéros de téléphone');
     await photo('22-sauvegarder');
@@ -299,22 +309,21 @@ try {
     await c.toucher("Retour à l'accueil");
   });
   await etape('réimporter le même mois : demande avant de remplacer', async () => {
-    await c.toucher('Autres fiches et sauvegarde');
-    await c.toucher("Mettre le fichier d'un autre mois"); await lisible('autre mois');
-    await deposer(fiche);
+    await c.toucher('Voir les mois');
+    await c.choisir('Mettre un autre fichier Excel pour décembre 2026', fiche); await c.toucher('Oui, je confirme');
     await voir('Remplacer la fiche ?');
     await photo('24-remplacer-la-fiche');
     await c.toucher('Garder ma fiche actuelle');
     await jour(22); await voir('64 personnes');
-    await c.toucher('Autres fiches et sauvegarde');
-    await c.toucher("Mettre le fichier d'un autre mois"); await deposer(exporte);
+    await c.toucher('Voir les mois');
+    await c.choisir('Mettre un autre fichier Excel pour décembre 2026', exporte); await c.toucher('Oui, je confirme');
     await c.toucher('Remplacer par la nouvelle');
     await voir('336 personnes');
     await jour(22);
     await voir('64 personnes À confirmer');
   });
   await etape('restaurer sur les données actuelles : demande, puis tout revient', async () => {
-    await c.toucher('Autres fiches et sauvegarde');
+    await c.toucher('Sauvegarde');
     await c.choisir('Restaurer', sauvegarde);
     await voir('Restaurer cette sauvegarde ?');
     await lisible('restaurer');
@@ -325,7 +334,7 @@ try {
     await voir('64 personnes Confirmé');
   });
   await etape('rappel d\'export après plus de 3 jours', async () => {
-    await c.js(`new Promise((ok) => { const r = indexedDB.open('repas-caritas'); r.onsuccess = () => { const t = r.result.transaction('fiches', 'readwrite'); const s = t.objectStore('fiches'); s.get('2026-12').onsuccess = (e) => { const f = e.target.result; f.dernierExport = new Date(Date.now() - 5 * 864e5).toISOString(); s.put(f); }; t.oncomplete = () => { r.result.close(); ok(); }; }; })`);
+    await c.js(`new Promise((ok) => { const r = indexedDB.open('repas-caritas'); r.onsuccess = () => { const t = r.result.transaction('fiches', 'readwrite'); const s = t.objectStore('fiches'); s.get('2026-12').onsuccess = (e) => { const f = e.target.result; f.dernierExport = new Date(Date.now() - 5.1 * 864e5).toISOString(); s.put(f); }; t.oncomplete = () => { r.result.close(); ok(); }; }; })`);
     await c.recharger();
     await voir("la dernière fois, c'était il y a 5 jours");
     await photo('26-rappel');
@@ -334,6 +343,86 @@ try {
     await jour(22); await c.toucher('css:.case.soir');
     await c.js('history.back()');
     await c.jusqua("document.querySelector('.cases')");
+  });
+  const noms = () => c.js(`new Promise((ok) => { const r = indexedDB.open('repas-caritas'); r.onsuccess = () => { r.result.transaction('fiches').objectStore('fiches').getAll().onsuccess = (e) => { r.result.close(); ok(e.target.result.map((f) => [f.mois, f.personnes.map((p) => p.nom)])); }; }; })`);
+  await etape('le mois est fini : proposer janvier, mêmes personnes, repas à zéro, sans internet', async () => {
+    assert.ok(!(await c.texte()).includes('est fini'), 'pas avant la fin du mois');
+    await c.js("localStorage.setItem('essai-date', '2027-01-01T07:00:00')"); await c.recharger();
+    await voir('Le mois de décembre 2026 est fini. On travaille pour janvier 2027 ?');
+    await c.js("location.hash = '#/'"); await voir('eudi 31 décembre');
+    await lisible('mois fini');
+    await photo('30-mois-fini');
+    await c.toucher('Oui, janvier 2027');
+    await voir('Tu confirmes que nous allons travailler pour le mois de janvier 2027 ?');
+    await voir('Les mêmes que décembre 2026 (336)');
+    await lisible('préparer');
+    await photo('31-preparer-janvier');
+    await c.toucher('Oui, je confirme', { fois: 2 });
+    await voir('Janvier 2027 est prêt : 336 personnes, repas à zéro.');
+    await voir('endredi 1 janvier');
+    assert.equal(await c.js("document.querySelectorAll('.jour').length"), 31);
+    assert.equal(await c.js("document.querySelectorAll('.jour .signe:not(.vide)').length"), 0, 'aucun repas');
+    const [dec, jan] = await noms();
+    assert.deepEqual([dec[0], jan[0]], ['2026-12', '2027-01']);
+    assert.deepEqual(jan[1].map((n) => n.trim()), dec[1].map((n) => n.trim()));
+    await photo('32-janvier-pret');
+  });
+  await etape('janvier se pointe et se télécharge ; décembre reste là', async () => {
+    await c.toucher('css:.case.matin');
+    await pointer('VUKANGI DELORME'); await pointer(nomInvente(3));
+    await c.toucher('css:[data-action=retour]');
+    await voir('2 personnes À confirmer');
+    await c.toucher('Télécharger le fichier Excel'); await c.toucher('css:.bouton.fort'); await voir('Fichier téléchargé.');
+    const f = await lireFiche(readFileSync(await attendreFichier('Fiche de pointage JANVIER 2027')), JSZip);
+    assert.equal(f.mois, '2027-01'); assert.equal(f.personnes.length, 336);
+    assert.equal(f.repas['2027-01-01'].matin.length, 2);
+    assert.equal(Object.values(f.repas).flatMap(Object.values).flat().length, 2);
+    await c.toucher("Retour à l'accueil");
+    await c.toucher('Voir les mois');
+    await voir('janvier Ouvert'); await voir('février Vide');
+    await lisible('les mois');
+    await photo('33-les-mois-2027');
+    await c.toucher('css:[aria-label="Année 2026"]');
+    await voir('décembre Prêt');
+    await photo('34-les-mois-2026');
+    await choisirMois('2026-12');
+    await jour(22); await voir('64 personnes Confirmé');
+    await c.toucher('Oui, janvier 2027'); // déjà préparé : on y retourne directement
+    await voir('2 personnes À confirmer');
+    await c.recharger(); await voir('2 personnes À confirmer');
+  });
+  await etape('février : 28 jours ; mois sans fiche avant : seulement déposer le fichier', async () => {
+    await c.toucher('Voir les mois'); await choisirMois('2027-02');
+    await c.toucher('Oui, je confirme'); await voir('Février 2027 est prêt');
+    assert.equal(await c.js("document.querySelectorAll('.jour').length"), 28);
+    await voir('undi 1 février');
+    await c.toucher('Voir les mois'); await c.toucher('css:[aria-label="Année 2026"]'); await choisirMois('2026-10');
+    await voir("Dépose ici le fichier Excel du mois d'octobre 2026.");
+    assert.ok(!(await c.texte()).includes('je confirme'));
+    await lisible('mois sans fiche avant');
+    await photo('35-mois-vide');
+    await c.toucher('css:[data-action=retour]'); await voir('Les mois');
+    await choisirMois('2026-12'); await jour(22); await voir('64 personnes Confirmé');
+  });
+  await etape('mois préparé en avance : revenir au mois en cours, puis reprendre les noms ajoutés depuis', async () => {
+    await c.js("localStorage.setItem('essai-date', '2027-02-10T12:00:00'); location.hash = '#/'"); await c.recharger();
+    await voir('On travaille pour février 2027 ?'); // le mois en cours, pas janvier
+    await c.toucher('Oui, février 2027'); await voir('ercredi 10 février');
+    await c.toucher('Voir les mois'); await choisirMois('2027-03'); await c.toucher('Oui, je confirme');
+    await voir("Le mois de mars 2027 n'a pas encore commencé.");
+    await photo('36-mois-en-avance');
+    await c.toucher('Revenir à février 2027'); await voir('ercredi 10 février');
+    await c.toucher('css:.case.midi'); await c.taper('OKERINDO TARDIF'); await c.toucher('Ajouter ce nom'); await c.toucher('css:[data-action=ajouter]');
+    await voir('1. OKERINDO TARDIF');
+    await c.js("localStorage.setItem('essai-date', '2027-03-01T07:00:00'); location.hash = '#/'"); await c.recharger();
+    await c.toucher('Oui, mars 2027');
+    await voir('Mars 2027 est prêt : 337 personnes'); await voir('undi 1 mars');
+    // Dès qu'un repas est pointé, le mois préparé n'est plus jamais refait.
+    await c.toucher('css:.case.matin'); await pointer('OKERINDO TARDIF'); await c.toucher('css:[data-action=retour]');
+    await c.toucher('Voir les mois'); await choisirMois('2027-02');
+    await jour(11); await c.toucher('css:.case.midi'); await c.taper('WETSHIMU DERNIER'); await c.toucher('Ajouter ce nom'); await c.toucher('css:[data-action=ajouter]'); await voir('1. WETSHIMU DERNIER');
+    await c.js("location.hash = '#/'"); await c.recharger();
+    await c.toucher('Oui, mars 2027'); await voir('1 personne À confirmer');
   });
   assert.deepEqual(c.erreurs.filter((e) => !/sw\.js|ERR_CONNECTION/.test(e)), []);
   await c.tuer();
@@ -352,10 +441,11 @@ try {
     await jour(22);
     await voir('64 personnes Confirmé');
     await c.toucher('css:.case.midi');
-    const noms = await c.js("[...document.querySelectorAll('.personne .nom')].map((e) => e.textContent)");
-    assert.deepEqual(noms.slice(0, 64), attendus);
+    const pointes = await c.js("[...document.querySelectorAll('.personne .nom')].map((e) => e.textContent)");
+    assert.deepEqual(pointes.slice(0, 64), attendus);
   });
   await etape('grand écran d\'ordinateur', async () => {
+
     await c.S('Emulation.setDeviceMetricsOverride', { width: 1280, height: 760, deviceScaleFactor: 1, mobile: false });
     await c.js("location.hash = '#/pointage/2026-12-22/midi'");
     await c.recharger();

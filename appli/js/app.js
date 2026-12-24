@@ -1,6 +1,6 @@
 // Les écrans. Un écran = une adresse (#/...), pour que le bouton retour du
 // téléphone fonctionne et qu'on retrouve sa place en rouvrant l'appli.
-import { lireFiche, ecrireFiche, joursDuMois, ErreurFiche, REPAS } from './excel.js';
+import { creerMois, lireFiche, ecrireFiche, joursDuMois, ErreurFiche, REPAS } from './excel.js';
 import { preparer, chercher, proches } from './recherche.js';
 import { creerSauvegarde, lireSauvegarde, ErreurSauvegarde } from './sauvegarde.js';
 import * as stock from './stockage.js';
@@ -34,7 +34,7 @@ function indexer() {
   const personnes = etat.fiche?.personnes ?? [];
   etat.parId = new Map(personnes.map((p) => [p.id, p]));
   etat.index = preparer(personnes);
-  etat.frequence = new Map();
+  etat.frequence = new Map(Object.entries(etat.fiche?.habitudes ?? {})); // ceux qui mangeaient souvent le mois d'avant
   for (const l of etat.listes.values()) for (const id of l.ids) etat.frequence.set(id, (etat.frequence.get(id) ?? 0) + 1);
 }
 
@@ -71,6 +71,8 @@ const dateLongue = format({ weekday: 'long', day: 'numeric', month: 'long' });
 const jourCourt = format({ weekday: 'short' });
 const nomMois = (mois) => format({ month: 'long', year: 'numeric' })(`${mois}-01`);
 const duMois = (mois) => { const m = nomMois(mois); return `${/^[aeiouh]/.test(m) ? "d'" : 'de '}${m}`; }; // d'avril, de mai
+const moisPlus = (mois, n) => { const [a, m] = mois.split('-').map(Number); return new Date(Date.UTC(a, m - 1 + n, 1)).toISOString().slice(0, 7); };
+const majuscule = (t) => t[0].toUpperCase() + t.slice(1);
 const nb2 = (n) => String(n).padStart(2, '0');
 const isoLocal = (d) => `${d.getFullYear()}-${nb2(d.getMonth() + 1)}-${nb2(d.getDate())}`;
 const aujourdhui = () => isoLocal(new Date());
@@ -135,9 +137,10 @@ function afficher() {
   if (valable && ecran === 'fin') return ecranFin(date, repas);
   if (etat.fiche && ecran === 'telecharger') return ecranTelecharger();
   if (ecran === 'sauvegardee' && dernierFichier) return ecranSauvegardeFaite();
-  if (ecran === 'autres') return ecranAutres();
+  if (etat.fiche && ecran === 'mois') return ecranMois();
+  if (etat.fiche && ecran === 'preparer' && /^\d{4}-(0[1-9]|1[0-2])$/.test(date)) return ecranPreparer(date);
+  if (ecran === 'sauvegarde') return ecranSauvegarde();
   if (etat.fiche && ecran === 'sauvegarder') return ecranSauvegarder();
-  if (ecran === 'importer') return ecranImporter();
   if (ecran === 'confirmer' && enAttente?.type === 'fiche') return ecranConfirmer();
   if (ecran === 'remplacer' && enAttente?.type === 'fiche') return ecranRemplacer();
   if (ecran === 'restaurer' && enAttente?.type === 'sauvegarde') return ecranRestaurer();
@@ -183,21 +186,27 @@ function choisirFichier(types, suite, bouton) {
 // ---------------------------------------------------------------- première ouverture
 
 let moisChoisi = aujourdhui().slice(0, 7);
+let anneeVue = 0; // année des cases ; 0 = celle du mois choisi
 
-/** « Dépose ici le fichier Excel du mois de … » : le mois, puis le fichier. */
-function depot() {
-  const [a, m] = aujourdhui().split('-').map(Number);
-  const mois = Array.from({ length: 15 }, (_, i) => isoLocal(new Date(a, m - 1 + 2 - i, 1)).slice(0, 7));
-  return `<div class="depot"><label class="champ">Dépose ici le fichier Excel du mois de :
-      <select id="mois">${mois.map((x) => `<option value="${x}" ${x === moisChoisi ? 'selected' : ''}>${h(nomMois(x))}</option>`).join('')}</select></label>
-    <button class="bouton fort" data-action="choisir">Choisir le fichier Excel</button></div>`;
+/** Une case par mois, année par année. */
+function casesMois(choisi, etatDe) {
+  const annee = anneeVue || +choisi.slice(0, 4);
+  return `<div class="annee"><button class="rond" data-action="annee" data-valeur="${annee - 1}" aria-label="Année ${annee - 1}">${ICONES.retour}</button>
+      <b>${annee}</b><button class="rond suivante" data-action="annee" data-valeur="${annee + 1}" aria-label="Année ${annee + 1}">${ICONES.retour}</button></div>
+    <div class="mois">${Array.from({ length: 12 }, (_, i) => {
+      const m = `${annee}-${nb2(i + 1)}`;
+      const [type, texte] = etatDe?.(m) ?? ['', ''];
+      return `<button class="${type}" data-action="mois" data-valeur="${m}" aria-pressed="${m === choisi}"><b>${h(format({ month: 'long' })(`${m}-01`))}</b>${texte ? `<span>${texte}</span>` : ''}</button>`;
+    }).join('')}</div>`;
 }
-const gestesDepot = {
+/** Redessine l'écran sans remonter en haut de la page. */
+const sansBouger = (fn) => { const y = scrollY; fn(); scrollTo(0, y); sourdJusqua = 0; };
+
+const gestesFichier = {
   choisir: (_, b) => choisirFichier(`.xlsx,${EXCEL},application/octet-stream`, lireFicheChoisie, b),
   deposer: (f) => patienter(racine.querySelector('[data-action=choisir]'), async () => lireFicheChoisie(await f.arrayBuffer(), f.name)),
 };
 async function lireFicheChoisie(donnees, nom) {
-  moisChoisi = racine.querySelector('#mois')?.value ?? moisChoisi;
   enAttente = { type: 'fiche', donnees, nom, lue: await lireFiche(donnees, zipOutil()) };
   aller('/confirmer');
 }
@@ -209,14 +218,89 @@ function ecranVide() {
   montrer(`<div class="page accueil-vide">
     <img src="icones/icone-192.png" alt="">
     <h1>Pointer les repas chauds</h1>
-    ${depot()}
+    <div class="depot"><p class="consigne">Dépose ici le fichier Excel du mois de :</p>
+      ${casesMois(moisChoisi)}
+      <button class="bouton fort" data-action="choisir">Choisir le fichier ${h(duMois(moisChoisi))}</button></div>
     <p class="sous-date" id="pret">${pretSansInternet ? "L'appli est prête à marcher sans internet." : ''}</p>
     <button class="lien" data-action="restaurer">J'ai une sauvegarde</button>
-  </div>`, { ...gestesDepot, restaurer: (_, b) => choisirSauvegarde(b) });
+  </div>`, {
+    ...gestesFichier,
+    annee: (a) => { anneeVue = +a; sansBouger(ecranVide); },
+    mois: (m) => { moisChoisi = m; sansBouger(ecranVide); },
+    restaurer: (_, b) => choisirSauvegarde(b),
+  });
 }
 
-function ecranImporter() {
-  montrer(`<div class="page">${titre('Fichier du mois')}${depot()}</div>`, { ...gestesDepot, retour: () => retour('/autres') });
+function ecranMois() {
+  const ouvert = etat.fiche.mois;
+  montrer(`<div class="page">${titre('Les mois')}
+    <p>Touche un mois pour l'ouvrir.</p>
+    ${casesMois(ouvert, (m) => (m === ouvert ? ['pret', `${ICONES.ok}Ouvert`] : etat.fiches.some((f) => f.mois === m) ? ['pret', `${ICONES.ok}Prêt`] : ['', 'Vide']))}
+    <button class="lien" data-action="choisir">Mettre un autre fichier Excel pour ${h(nomMois(ouvert))}</button>
+  </div>`, {
+    ...gestesFichier,
+    choisir: (_, b) => { moisChoisi = ouvert; gestesFichier.choisir(_, b); },
+    deposer: (f) => { moisChoisi = ouvert; gestesFichier.deposer(f); },
+    retour: () => { anneeVue = 0; retour('/'); },
+    annee: (a) => { anneeVue = +a; sansBouger(ecranMois); },
+    mois: (m) => patienter(null, () => ouvrirMois(m)),
+  });
+}
+
+/** Ouvre un mois déjà là, ou propose de le préparer. */
+async function ouvrirMois(mois) {
+  const fiche = etat.fiches.find((f) => f.mois === mois);
+  if (!fiche) return aller(`/preparer/${mois}`);
+  // Préparé en avance : on reprend les noms ajoutés depuis dans le mois d'avant.
+  const source = etat.fiches.find((f) => f.mois === fiche.depuis);
+  if (source && source.personnes.length > fiche.personnes.length && await preparerMois(source, mois, true)) return;
+  await enregistrer(() => stock.ecrireReglage('mois', mois));
+  await charger();
+  anneeVue = 0;
+  versAccueil();
+}
+
+function ecranPreparer(mois) {
+  if (etat.fiches.some((f) => f.mois === mois)) return aller('/mois', true);
+  moisChoisi = mois;
+  const avant = etat.fiches.filter((f) => f.mois < mois).at(-1);
+  const du = h(duMois(mois));
+  montrer(`<div class="page">${titre(h(majuscule(nomMois(mois))))}
+    ${avant ? `<p class="question">Tu confirmes que nous allons travailler pour le mois ${du} ?</p>
+      <div class="fichier"><div>Personnes<b>Les mêmes que ${h(nomMois(avant.mois))} (${avant.personnes.length})</b></div>
+        <div>Repas<b>Tout à zéro</b></div></div>
+      <button class="bouton oui" data-action="oui">${ICONES.ok}Oui, je confirme</button>
+      <button class="bouton" data-action="choisir">Non, j'ai un autre fichier Excel</button>
+      <p class="centre">Le mois ${h(duMois(avant.mois))} reste dans l'appli.</p>`
+    : `<div class="depot"><p class="consigne">Dépose ici le fichier Excel du mois ${du}.</p>
+      <button class="bouton fort" data-action="choisir">Choisir le fichier Excel</button></div>`}
+  </div>`, { ...gestesFichier, retour: () => retour('/mois'), oui: (_, b) => patienter(b, () => preparerMois(avant, mois)) });
+}
+
+/** Rend `false` si le mois contient déjà des repas ou des noms à lui : on n'y touche pas. */
+async function preparerMois({ mois: ancien }, mois, refaire = false) {
+  await file;
+  const fiches = await stock.lireFiches(); // une autre fenêtre a pu ajouter un nom
+  const { personnes } = fiches.find((f) => f.mois === ancien);
+  const donnees = await creerMois(await stock.lireFichier(ancien), { personnes, mois }, zipOutil());
+  const lue = await lireFiche(donnees, zipOutil());
+  const nom = (p) => p.nom.replace(/\s+/g, ' ').trim();
+  if (lue.mois !== mois || lue.personnes.length !== personnes.length || lue.personnes.some((p, i) => nom(p) !== nom(personnes[i]))
+    || Object.values(lue.repas).some((j) => REPAS.some((r) => j[r].length))) {
+    throw new ErreurFiche("Le nouveau mois n'est pas juste, il n'a pas été créé. Tes pointages sont toujours là. Demande de l'aide.");
+  }
+  const compte = new Map();
+  for (const l of await stock.lireListes(ancien)) for (const id of l.ids) compte.set(id, (compte.get(id) ?? 0) + 1);
+  const habitudes = Object.fromEntries(personnes.map((p, i) => [lue.personnes[i].id, compte.get(p.id) ?? 0]));
+  const fiche = { mois, personnes: lue.personnes, importeLe: new Date().toISOString(), dernierExport: null, habitudes, depuis: ancien };
+  const fait = await enregistrer(() => stock.preparerFiche(fiche, donnees.buffer.slice(donnees.byteOffset, donnees.byteOffset + donnees.byteLength), refaire));
+  if (!fait && refaire) return false;
+  if (!fait) await enregistrer(() => stock.ecrireReglage('mois', mois)); // déjà préparé par une autre fenêtre
+  else annonce = ['bien', `${h(majuscule(nomMois(mois)))} est prêt : ${pluriel(personnes.length, 'personne')}, repas à zéro.`];
+  await charger();
+  anneeVue = 0;
+  versAccueil();
+  return true;
 }
 
 function ecranConfirmer() {
@@ -253,6 +337,7 @@ async function accepterFiche() {
   await enregistrer(() => stock.enregistrerFiche(fiche, donnees, listes));
   navigator.storage?.persist?.().catch(() => {});
   enAttente = null;
+  anneeVue = 0;
   const cases = lue.etranges.length;
   annonce = cases
     ? ['alerte', `Fichier prêt : ${pluriel(lue.personnes.length, 'personne')}, ${total.toLocaleString('fr-FR')} repas. ${cases > 1 ? `${cases} cases n'ont pas été comprises` : "Une case n'a pas été comprise"} et ne sont pas comptées ici : ${h(lue.etranges.slice(0, 6).join(', '))}${cases > 6 ? '…' : ''}`]
@@ -282,15 +367,22 @@ function ecranRemplacer() {
 function ecranAccueil(demande) {
   const jours = joursDuMois(etat.fiche.mois);
   const auj = aujourdhui();
-  const date = jours.includes(demande) ? demande : jours.includes(auj) ? auj : jours.at(-1);
-  const recent = etat.fiches.at(-1).mois;
+  const date = jours.includes(demande) ? demande : jours.includes(auj) ? auj : auj < jours[0] ? jours[0] : jours.at(-1);
+  const ici = etat.fiche.mois;
+  const fini = auj.slice(0, 7) > ici;
+  const tot = auj.slice(0, 7) < ici; // mois préparé en avance
+  const connus = etat.fiches.map((f) => f.mois).filter((m) => m <= auj.slice(0, 7));
+  const suite = tot ? connus.at(-1) : connus.filter((m) => m > ici).at(-1) ?? moisPlus(ici, 1);
   const { dernierExport, importeLe } = etat.fiche;
   const attente = joursDepuis(dernierExport ?? importeLe);
   const quand = date === auj ? "Aujourd'hui" : date > auj ? "Ce jour n'est pas encore arrivé" : '';
 
   montrer(`<div class="page">
     ${annonce ? message(...annonce) : ''}
-    ${etat.fiche.mois !== recent ? message('', `Tu regardes un ancien mois : ${h(nomMois(etat.fiche.mois))}.`) : ''}
+    ${fini ? `<div class="mois-fini"><p>Le mois ${h(duMois(ici))} est fini. On travaille pour ${h(nomMois(suite))} ?</p>
+      <button class="bouton fort" data-action="suite">Oui, ${h(nomMois(suite))}</button></div>` : ''}
+    ${tot ? `<div class="mois-fini"><p>Le mois ${h(duMois(ici))} n'a pas encore commencé.</p>
+      ${suite ? `<button class="bouton fort" data-action="suite">Revenir à ${h(nomMois(suite))}</button>` : ''}</div>` : ''}
     <div><h1 class="date">${h(dateLongue(date))}</h1><p class="sous-date">${quand}</p></div>
     <div class="jours" role="group" aria-label="Choisir un jour">${jours.map((j) => {
       const etats = REPAS.map((r) => etatListe(liste(j, r)));
@@ -309,13 +401,16 @@ function ecranAccueil(demande) {
       ${attente > 3 ? message('alerte', `Pense à télécharger le fichier Excel : ${dernierExport ? `la dernière fois, c'était il y a ${attente} jours` : "tu ne l'as pas encore fait"}.`) : ''}
       <button class="bouton fort" data-action="telecharger"><span>Télécharger le fichier Excel<small>pour voir le pointage</small></span></button>
       <p>${dernierExport ? `Dernier téléchargement : ${h(dateHeure(dernierExport))}` : 'Pas encore téléchargé'}</p>
-      <button class="lien" data-action="autres">Autres fiches et sauvegarde</button>
+      <button class="bouton" data-action="voirmois">Voir les mois</button>
+      <button class="lien" data-action="sauvegarde">Sauvegarde</button>
     </div>
   </div>`, {
     jour: (j) => { const x = racine.querySelector('.jours').scrollLeft; aller(`/jour/${j}`, true); racine.querySelector('.jours').scrollLeft = x; sourdJusqua = 0; },
     repas: (r) => aller(liste(date, r).confirmee ? `/liste/${date}/${r}` : `/pointage/${date}/${r}`),
     telecharger: () => aller('/telecharger'),
-    autres: () => aller('/autres'),
+    suite: (_, b) => patienter(b, () => ouvrirMois(suite)),
+    voirmois: () => { anneeVue = 0; aller('/mois'); },
+    sauvegarde: () => aller('/sauvegarde'),
   });
   annonce = null;
   const bande = racine.querySelector('.jours');
@@ -689,19 +784,15 @@ function ecranSauvegardeFaite() {
   });
 }
 
-// ---------------------------------------------------------------- autres fiches et sauvegarde
+// ---------------------------------------------------------------- sauvegarde
 
-function ecranAutres() {
-  montrer(`<div class="page">${titre('Autres fiches et sauvegarde')}
-    <button class="bouton" data-action="importer">Mettre le fichier d'un autre mois</button>
-    ${etat.fiches.length > 1 ? `<div class="bloc"><h2>Revoir un mois</h2>${[...etat.fiches].reverse().map((f) => `<button class="bouton" data-action="mois" data-valeur="${f.mois}">${h(nomMois(f.mois))}${f.mois === etat.fiche.mois ? ' (affiché)' : ''}</button>`).join('')}</div>` : ''}
-    <div class="bloc"><h2>Sauvegarde</h2><p>Pour tout retrouver si le téléphone est perdu ou remplacé.</p>
-      ${etat.fiche ? '<button class="bouton" data-action="sauvegarder">Sauvegarder</button>' : ''}
-      <button class="bouton" data-action="restaurer">Restaurer</button></div>
+function ecranSauvegarde() {
+  montrer(`<div class="page">${titre('Sauvegarde')}
+    <p>Pour tout retrouver si le téléphone est perdu ou remplacé.</p>
+    ${etat.fiche ? '<button class="bouton" data-action="sauvegarder">Sauvegarder</button>' : ''}
+    <button class="bouton" data-action="restaurer">Restaurer</button>
   </div>`, {
     retour: () => retour('/'),
-    importer: () => aller('/importer'),
-    mois: async (m) => { await stock.ecrireReglage('mois', m); await charger(); versAccueil(); },
     sauvegarder: () => aller('/sauvegarder'),
     restaurer: (_, b) => choisirSauvegarde(b),
   });
@@ -713,7 +804,7 @@ function ecranSauvegarder() {
     ${message('alerte', "Attention : ce fichier contient des noms et des numéros de téléphone. Ne l'envoie qu'à une personne de confiance.")}
     <button class="bouton fort" data-action="oui">Sauvegarder</button>
   </div>`, {
-    retour: () => retour('/autres'),
+    retour: () => retour('/sauvegarde'),
     oui: (_, b) => patienter(b, async () => {
       await file;
       telecharger(`Sauvegarde repas ${pourFichier()}.zip`, await creerSauvegarde(await stock.toutLire(), zipOutil()), 'application/zip');
