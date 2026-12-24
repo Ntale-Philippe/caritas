@@ -1,5 +1,5 @@
 // Sauvegarde complète : fiches Excel d'origine, personnes, repas dans l'ordre de
-// saisie, confirmations et raisons, dans un seul fichier.
+// saisie et confirmations, dans un seul fichier.
 import { REPAS } from './excel.js';
 
 export class ErreurSauvegarde extends Error {}
@@ -33,8 +33,7 @@ export async function lireSauvegarde(donnees, JSZip) {
     }
     for (const l of d.listes) {
       const ids = connus.get(l.mois);
-      if (l.cle !== `${l.date}|${l.repas}` || !REPAS.includes(l.repas) || !l.ids.every((id) => ids.has(id)) || new Set(l.ids).size !== l.ids.length
-        || !(l.papier === null || Number.isInteger(l.papier)) || typeof l.raison !== 'string' || typeof l.confirmee !== 'boolean') throw abimee;
+      if (l.cle !== `${l.date}|${l.repas}` || !REPAS.includes(l.repas) || !l.ids.every((id) => ids.has(id)) || new Set(l.ids).size !== l.ids.length || typeof l.confirmee !== 'boolean') throw abimee;
     }
     if (!d.fiches.length || !Array.isArray(d.reglages)) throw abimee;
   } catch { throw abimee; }

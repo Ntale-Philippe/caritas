@@ -11,7 +11,6 @@ const zipOutil = () => window.JSZip;
 const NOMS = { matin: 'Matin', midi: 'Midi', soir: 'Soir' };
 const COULEURS = { matin: '#FAC775', midi: '#993C1D', soir: '#3C3489' };
 const ETATS = { vide: 'Pas commencé', commence: 'À confirmer', confirme: 'Confirmé' };
-const RAISONS = ['nom écrit deux fois', 'ligne sans nom', 'nom illisible'];
 const EXCEL = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 // ---------------------------------------------------------------- état en mémoire
@@ -71,6 +70,7 @@ const format = (options) => { const f = new Intl.DateTimeFormat('fr-FR', { timeZ
 const dateLongue = format({ weekday: 'long', day: 'numeric', month: 'long' });
 const jourCourt = format({ weekday: 'short' });
 const nomMois = (mois) => format({ month: 'long', year: 'numeric' })(`${mois}-01`);
+const duMois = (mois) => { const m = nomMois(mois); return `${/^[aeiouh]/.test(m) ? "d'" : 'de '}${m}`; }; // d'avril, de mai
 const nb2 = (n) => String(n).padStart(2, '0');
 const isoLocal = (d) => `${d.getFullYear()}-${nb2(d.getMonth() + 1)}-${nb2(d.getDate())}`;
 const aujourdhui = () => isoLocal(new Date());
@@ -126,16 +126,19 @@ racine.addEventListener('click', (e) => {
 });
 
 function afficher() {
-  const [, ecran = '', date, repas, suite] = location.hash.slice(1).split('/');
+  const [, ecran = '', date, repas] = location.hash.slice(1).split('/');
   const valable = etat.fiche && REPAS.includes(repas) && joursDuMois(etat.fiche.mois).includes(date);
   if (valable && ecran === 'pointage') return ecranPointage(date, repas);
   if (valable && ecran === 'liste') return ecranListe(date, repas);
+  if (valable && ecran === 'verifier') return ecranListe(date, repas, true);
   if (valable && ecran === 'nouveau') return ecranNouveau(date, repas);
-  if (valable && ecran === 'fin') return ecranFin(date, repas, suite);
-  if (etat.fiche && ecran === 'export') return ecranExport();
-  if (ecran === 'fichier' && dernierFichier) return ecranFichier();
+  if (valable && ecran === 'fin') return ecranFin(date, repas);
+  if (etat.fiche && ecran === 'telecharger') return ecranTelecharger();
+  if (ecran === 'sauvegardee' && dernierFichier) return ecranSauvegardeFaite();
   if (ecran === 'autres') return ecranAutres();
   if (etat.fiche && ecran === 'sauvegarder') return ecranSauvegarder();
+  if (ecran === 'importer') return ecranImporter();
+  if (ecran === 'confirmer' && enAttente?.type === 'fiche') return ecranConfirmer();
   if (ecran === 'remplacer' && enAttente?.type === 'fiche') return ecranRemplacer();
   if (ecran === 'restaurer' && enAttente?.type === 'sauvegarde') return ecranRestaurer();
   history.replaceState({ n: history.state?.n ?? 0, accueil: history.state?.n ?? 0 }, '');
@@ -179,21 +182,63 @@ function choisirFichier(types, suite, bouton) {
 
 // ---------------------------------------------------------------- première ouverture
 
+let moisChoisi = aujourdhui().slice(0, 7);
+
+/** « Dépose ici le fichier Excel du mois de … » : le mois, puis le fichier. */
+function depot() {
+  const [a, m] = aujourdhui().split('-').map(Number);
+  const mois = Array.from({ length: 15 }, (_, i) => isoLocal(new Date(a, m - 1 + 2 - i, 1)).slice(0, 7));
+  return `<div class="depot"><label class="champ">Dépose ici le fichier Excel du mois de :
+      <select id="mois">${mois.map((x) => `<option value="${x}" ${x === moisChoisi ? 'selected' : ''}>${h(nomMois(x))}</option>`).join('')}</select></label>
+    <button class="bouton fort" data-action="choisir">Choisir le fichier Excel</button></div>`;
+}
+const gestesDepot = {
+  choisir: (_, b) => choisirFichier(`.xlsx,${EXCEL},application/octet-stream`, lireFicheChoisie, b),
+  deposer: (f) => patienter(racine.querySelector('[data-action=choisir]'), async () => lireFicheChoisie(await f.arrayBuffer(), f.name)),
+};
+async function lireFicheChoisie(donnees, nom) {
+  moisChoisi = racine.querySelector('#mois')?.value ?? moisChoisi;
+  enAttente = { type: 'fiche', donnees, nom, lue: await lireFiche(donnees, zipOutil()) };
+  aller('/confirmer');
+}
+// Sur ordinateur, on peut aussi glisser le fichier sur la page.
+addEventListener('dragover', (e) => e.preventDefault());
+addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer?.files[0]; if (f) actions.deposer?.(f); });
+
 function ecranVide() {
   montrer(`<div class="page accueil-vide">
     <img src="icones/icone-192.png" alt="">
     <h1>Pointer les repas chauds</h1>
-    <button class="bouton fort" data-action="importer">Importer ma fiche Excel</button>
+    ${depot()}
     <p class="sous-date" id="pret">${pretSansInternet ? "L'appli est prête à marcher sans internet." : ''}</p>
     <button class="lien" data-action="restaurer">J'ai une sauvegarde</button>
-  </div>`, { importer: (_, b) => importer(b), restaurer: (_, b) => choisirSauvegarde(b) });
+  </div>`, { ...gestesDepot, restaurer: (_, b) => choisirSauvegarde(b) });
 }
 
-const importer = (bouton) => choisirFichier(`.xlsx,${EXCEL},application/octet-stream`, async (donnees) => {
-  const lue = await lireFiche(donnees, zipOutil());
-  enAttente = { type: 'fiche', donnees, lue };
-  if (etat.fiches.some((f) => f.mois === lue.mois)) aller('/remplacer'); else await accepterFiche();
-}, bouton);
+function ecranImporter() {
+  montrer(`<div class="page">${titre('Fichier du mois')}${depot()}</div>`, { ...gestesDepot, retour: () => retour('/autres') });
+}
+
+function ecranConfirmer() {
+  const { lue, nom } = enAttente;
+  const repas = Object.values(lue.repas).reduce((n, j) => n + REPAS.reduce((x, r) => x + j[r].length, 0), 0);
+  const pareil = lue.mois === moisChoisi;
+  const du = h(duMois(lue.mois));
+  montrer(`<div class="page">${titre(pareil ? "C'est bien ce fichier ?" : "Ce n'est pas le bon mois")}
+    <div class="fichier"><div>Fichier<b>${h(nom)}</b></div>
+      <div>Mois<b>${h(nomMois(lue.mois))}</b></div>
+      <div>Dedans<b>${pluriel(lue.personnes.length, 'personne')}, ${repas.toLocaleString('fr-FR')} repas</b></div></div>
+    ${pareil ? `<p class="question">Tu confirmes que c'est avec ce fichier que nous allons travailler pour le mois ${du} ?</p>
+      <button class="bouton oui" data-action="oui">${ICONES.ok}Oui, je confirme</button>
+      <button class="bouton" data-action="retour">Non, choisir un autre fichier</button>`
+    : `${message('alerte', `Tu as choisi le mois ${h(duMois(moisChoisi))}, mais ce fichier est celui du mois ${du}.`)}
+      <button class="bouton fort" data-action="retour">Choisir un autre fichier</button>
+      <button class="bouton" data-action="oui">Travailler pour le mois ${du}</button>`}
+  </div>`, {
+    retour: () => retour('/'),
+    oui: (_, b) => (etat.fiches.some((f) => f.mois === lue.mois) ? aller('/remplacer') : patienter(b, accepterFiche)),
+  });
+}
 
 async function accepterFiche() {
   const { lue, donnees } = enAttente;
@@ -210,8 +255,8 @@ async function accepterFiche() {
   enAttente = null;
   const cases = lue.etranges.length;
   annonce = cases
-    ? ['alerte', `Fiche importée : ${pluriel(lue.personnes.length, 'personne')}, ${total.toLocaleString('fr-FR')} repas. ${cases > 1 ? `${cases} cases n'ont pas été comprises` : "Une case n'a pas été comprise"} et ne sont pas comptées ici : ${h(lue.etranges.slice(0, 6).join(', '))}${cases > 6 ? '…' : ''}`]
-    : ['bien', `Fiche importée : ${pluriel(lue.personnes.length, 'personne')}, ${total.toLocaleString('fr-FR')} repas.`];
+    ? ['alerte', `Fichier prêt : ${pluriel(lue.personnes.length, 'personne')}, ${total.toLocaleString('fr-FR')} repas. ${cases > 1 ? `${cases} cases n'ont pas été comprises` : "Une case n'a pas été comprise"} et ne sont pas comptées ici : ${h(lue.etranges.slice(0, 6).join(', '))}${cases > 6 ? '…' : ''}`]
+    : ['bien', `Fichier prêt : ${pluriel(lue.personnes.length, 'personne')}, ${total.toLocaleString('fr-FR')} repas.`];
   await charger();
   versAccueil();
 }
@@ -222,7 +267,7 @@ function ecranRemplacer() {
   montrer(`<div class="page">
     ${titre('Remplacer la fiche ?')}
     <p class="question">L'appli a déjà une fiche pour ${h(nomMois(lue.mois))}.</p>
-    ${message('alerte', `Si tu la remplaces, les pointages, les confirmations et les noms ajoutés dans l'appli pour ce mois seront effacés.${ancienne.dernierExport ? ` Dernier export : ${dateHeure(ancienne.dernierExport)}.` : " Tu ne l'as jamais exportée."}`)}
+    ${message('alerte', `Si tu la remplaces, les pointages, les confirmations et les noms ajoutés dans l'appli pour ce mois seront effacés.${ancienne.dernierExport ? ` Dernier téléchargement : ${dateHeure(ancienne.dernierExport)}.` : " Tu ne l'as jamais téléchargée."}`)}
     <button class="bouton fort" data-action="garder">Garder ma fiche actuelle</button>
     <button class="bouton" data-action="remplacer">Remplacer par la nouvelle</button>
   </div>`, {
@@ -258,18 +303,18 @@ function ecranAccueil(demande) {
       const e = etatListe(l);
       return `<button class="case ${r}" data-action="repas" data-valeur="${r}">${ICONES[r]}<span class="nom">${NOMS[r]}</span>
         <span class="droite"><span class="combien">${pluriel(l.ids.length, 'personne')}</span>
-        <span class="etat">${signe(e)}${ETATS[e]}</span>${l.raison ? `<span class="note">Papier : ${h(l.papier)} (${h(l.raison)})</span>` : ''}</span></button>`;
+        <span class="etat">${signe(e)}${ETATS[e]}</span></span></button>`;
     }).join('')}</div>
     <div class="bas">
-      ${attente > 3 ? message('alerte', `Pense à exporter : ${dernierExport ? `le dernier export date de ${attente} jours` : "tu n'as pas encore exporté cette fiche"}.`) : ''}
-      <button class="bouton fort" data-action="exporter">Exporter l'Excel</button>
-      <p>${dernierExport ? `Dernier export : ${h(dateHeure(dernierExport))}` : 'Pas encore exporté'}</p>
+      ${attente > 3 ? message('alerte', `Pense à télécharger le fichier Excel : ${dernierExport ? `la dernière fois, c'était il y a ${attente} jours` : "tu ne l'as pas encore fait"}.`) : ''}
+      <button class="bouton fort" data-action="telecharger"><span>Télécharger le fichier Excel<small>pour voir le pointage</small></span></button>
+      <p>${dernierExport ? `Dernier téléchargement : ${h(dateHeure(dernierExport))}` : 'Pas encore téléchargé'}</p>
       <button class="lien" data-action="autres">Autres fiches et sauvegarde</button>
     </div>
   </div>`, {
     jour: (j) => { const x = racine.querySelector('.jours').scrollLeft; aller(`/jour/${j}`, true); racine.querySelector('.jours').scrollLeft = x; sourdJusqua = 0; },
     repas: (r) => aller(liste(date, r).confirmee ? `/liste/${date}/${r}` : `/pointage/${date}/${r}`),
-    exporter: () => aller('/export'),
+    telecharger: () => aller('/telecharger'),
     autres: () => aller('/autres'),
   });
   annonce = null;
@@ -478,16 +523,18 @@ function ecranNouveau(date, repas) {
 
 // ---------------------------------------------------------------- liste des pointés
 
-function ecranListe(date, repas) {
+/** `verifier` : le nombre n'est pas le même que sur le papier, on compare nom par nom. */
+function ecranListe(date, repas, verifier = false) {
   const cle = stock.cleListe(date, repas);
   let annuler = null;
   montrer(`<div class="repas fixe ${repas}">
-    ${hautRepas(date, repas, { boutons: `<button data-action="pointer">Ajouter quelqu'un</button>${boutonFini}` })}
+    ${hautRepas(date, repas, { boutons: `<button data-action="pointer">Ajouter quelqu'un</button>${verifier ? '<button class="fini" data-action="confirmer">Je confirme</button>' : boutonFini}` })}
     <div class="bande" role="status"></div>
     <div class="resultats"></div></div>`, {
     retour: () => retour('/'),
     pointer: () => aller(`/pointage/${date}/${repas}`, history.state?.n > 1),
     fini: () => aller(`/fin/${date}/${repas}`),
+    confirmer: (_, b) => patienter(b, () => confirmerListe(date, repas, liste(date, repas).ids.length)),
     annuler: () => annuler?.(),
     retirer: async (id) => {
       const nom = etat.parId.get(id).nom;
@@ -527,87 +574,42 @@ function ecranListe(date, repas) {
   };
   rafraichir();
   const l = liste(date, repas);
-  if (l.confirmee) dire('bien', l.raison ? `Confirmé. Papier : ${h(l.papier)}. Raison : ${h(l.raison)}` : 'Liste confirmée');
+  if (verifier) dire('consigne', 'Voici les noms, dans ton ordre. Compare avec ta liste papier : retire qui est en trop, ajoute qui manque.');
+  else if (l.confirmee) dire('bien', 'Liste confirmée');
   else dire('', 'Compare avec ta liste papier.');
 }
 
 // ---------------------------------------------------------------- fin de liste
 
-function ecranFin(date, repas, suite) {
-  const cle = stock.cleListe(date, repas);
-  const l = liste(date, repas);
-  const n = l.ids.length;
-  const base = `/fin/${date}/${repas}`;
-  const cadre = (dedans, gestes) => montrer(`<div class="repas ${repas}">${hautRepas(date, repas, { compteur: false })}<div class="corps">${dedans}</div></div>`,
-    { retour: () => retour(`/pointage/${date}/${repas}`), verifier: () => aller(`/liste/${date}/${repas}`), ...gestes }, repas);
-  const total = `<div class="total"><b>${n}</b><span>personne${n > 1 ? 's' : ''} pointée${n > 1 ? 's' : ''}</span></div>`;
-  const confirmer = (papier, raison) => (_, b) => patienter(b, async () => {
-    // On confirme seulement ce que l'agent a sous les yeux.
-    const fini = await enregistrer(() => stock.modifierListe(cle, (x) => {
-      if (!x.ids.length || x.ids.length !== n) return false;
-      Object.assign(x, { confirmee: true, papier: papier ?? n, raison: raison?.() ?? '' });
-    }));
-    retenir(fini);
-    if (!fini.confirmee) return afficher();
-    annonce = ['bien', `${NOMS[repas]} confirmé : ${pluriel(n, 'personne')}.`];
-    versAccueil(`/jour/${date}`);
-  });
-
-  if (!n) {
-    return cadre(`${total}<p class="question">Tu ne peux pas confirmer une liste vide.</p>
-      <button class="bouton fort" data-action="pointer">Pointer quelqu'un</button>`, { pointer: () => aller(`/pointage/${date}/${repas}`, true) });
-  }
-
-  if (suite === 'papier') {
-    cadre(`<label class="champ centre"><span class="question">Combien de personnes sur ta liste papier ?</span>
-        <input id="papier" class="geant" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" enterkeyhint="done"></label>
-      <button class="bouton fort" data-action="comparer" disabled>Comparer</button>`, {
-      comparer: (_, b) => patienter(b, async () => {
-        const papier = +champ.value;
-        retenir(await enregistrer(() => stock.modifierListe(cle, (x) => { Object.assign(x, { papier, confirmee: false, raison: '' }); })));
-        aller(`${base}/ecart`, true);
-      }),
-    });
-    const champ = racine.querySelector('#papier');
-    const bouton = racine.querySelector('[data-action=comparer]');
-    champ.addEventListener('input', () => { champ.value = champ.value.replace(/\D/g, ''); bouton.disabled = !champ.value; });
-    champ.addEventListener('keydown', (e) => { if (e.key === 'Enter') bouton.click(); });
-    champ.focus();
-    return undefined;
-  }
-
-  if (suite === 'ecart' && l.papier !== null && l.papier !== n) {
-    const d = l.papier - n;
-    const x = Math.abs(d);
-    return cadre(`<p class="ecart">${d > 0 ? `Il manque ${pluriel(x, 'personne')}` : `Il y a ${pluriel(x, 'personne')} en trop`}</p>
-      <p class="centre">${n} dans l'appli, ${l.papier} sur ta liste papier.</p>
-      <button class="bouton fort" data-action="verifier">Vérifier la liste</button>
-      <button class="bouton" data-action="quandmeme">Confirmer quand même</button>`, { quandmeme: () => aller(`${base}/raison`) });
-  }
-
-  if (suite === 'raison' && l.papier !== null && l.papier !== n) {
-    const d = l.papier - n;
-    return cadre(`<p class="question">Pourquoi le nombre est différent ?</p>
-      <p class="centre">${n} dans l'appli, ${l.papier} sur ta liste papier (${d > 0 ? `il manque ${d}` : `${-d} en trop`}).</p>
-      ${RAISONS.map((r, i) => `<button class="bouton" data-action="raison${i}">${r[0].toUpperCase()}${r.slice(1)}</button>`).join('')}
-      <button class="bouton" data-action="autre">Autre raison</button>
-      <div id="autre" class="bloc" hidden><label class="champ">Écris la raison<input id="texte" type="text" maxlength="80" autocomplete="off"></label>
-      <button class="bouton oui" data-action="ok">Confirmer</button></div>`, {
-      ...Object.fromEntries(RAISONS.map((r, i) => [`raison${i}`, confirmer(l.papier, () => r)])),
-      autre: () => { racine.querySelector('#autre').hidden = false; racine.querySelector('#texte').focus(); },
-      ok: confirmer(l.papier, () => racine.querySelector('#texte').value.trim() || 'autre'),
-    });
-  }
-
-  const egal = l.papier !== null && l.papier === n && !l.confirmee;
-  return cadre(`${total}
-    ${egal ? message('bien', `Tu as écrit ${l.papier} pour ta liste papier : c'est le même nombre.`) : ''}
-    <p class="question">Est-ce le même nombre que sur ta liste papier ?</p>
-    <button class="bouton oui" data-action="oui">${ICONES.ok}Oui, confirmer</button>
-    <button class="bouton" data-action="non">Non, ce n'est pas pareil</button>`, { oui: confirmer(null), non: () => aller(`${base}/papier`) });
+async function confirmerListe(date, repas, n) {
+  // On confirme seulement ce que l'agent a sous les yeux.
+  const l = await enregistrer(() => stock.modifierListe(stock.cleListe(date, repas), (x) => {
+    if (!x.ids.length || x.ids.length !== n) return false;
+    x.confirmee = true;
+  }));
+  retenir(l);
+  if (!l.confirmee) return aller(`/fin/${date}/${repas}`, true);
+  annonce = ['bien', `${NOMS[repas]} confirmé : ${pluriel(n, 'personne')}.`];
+  versAccueil(`/jour/${date}`);
 }
 
-// ---------------------------------------------------------------- export
+function ecranFin(date, repas) {
+  const n = liste(date, repas).ids.length;
+  montrer(`<div class="repas ${repas}">${hautRepas(date, repas, { compteur: false })}<div class="corps">
+    <div class="total"><b>${n}</b><span>personne${n > 1 ? 's' : ''} pointée${n > 1 ? 's' : ''}</span></div>
+    ${n ? `<p class="question">Est-ce le même nombre que sur ta liste papier ?</p>
+      <button class="bouton oui" data-action="oui">${ICONES.ok}Oui, je confirme</button>
+      <button class="bouton" data-action="non">Non, vérifier la liste</button>`
+    : `<p class="question">Tu ne peux pas confirmer une liste vide.</p>
+      <button class="bouton fort" data-action="pointer">Pointer quelqu'un</button>`}</div></div>`, {
+    retour: () => retour(`/pointage/${date}/${repas}`),
+    pointer: () => aller(`/pointage/${date}/${repas}`, true),
+    oui: (_, b) => patienter(b, () => confirmerListe(date, repas, n)),
+    non: () => aller(`/verifier/${date}/${repas}`),
+  }, repas);
+}
+
+// ---------------------------------------------------------------- télécharger l'Excel
 
 /** « Du 1 au 3 décembre : matin, midi, soir » : jours qui se suivent regroupés. */
 function listesAConfirmer() {
@@ -624,9 +626,9 @@ function listesAConfirmer() {
   return groupes.map((g) => `${g.debut === g.fin ? `Le ${j(g.debut)}` : `Du ${j(g.debut)} au ${g.fin}`} ${mois} : ${g.repas}`);
 }
 
-function telecharger(nom, donnees, type, genre) {
+function telecharger(nom, donnees, type) {
   if (dernierFichier) URL.revokeObjectURL(dernierFichier.adresse);
-  dernierFichier = { nom, genre, adresse: URL.createObjectURL(new Blob([donnees], { type })) };
+  dernierFichier = { nom, adresse: URL.createObjectURL(new Blob([donnees], { type })) };
   lancerTelechargement();
 }
 function lancerTelechargement() {
@@ -638,16 +640,20 @@ function lancerTelechargement() {
   a.remove();
 }
 
-function ecranExport() {
+function ecranTelecharger(fait = '') {
   const reste = listesAConfirmer();
-  montrer(`<div class="page">${titre("Exporter l'Excel")}
-    ${reste.length ? `${message('alerte', 'Ces listes sont commencées mais pas confirmées :')}<ul class="lignes">${reste.map((t) => `<li>${h(t)}</li>`).join('')}</ul>
-      <p>Tu peux exporter quand même. Elles seront dans l'Excel.</p>` : message('bien', 'Toutes les listes commencées sont confirmées.')}
-    <button class="bouton fort" data-action="exporter">${reste.length ? 'Exporter quand même' : "Exporter l'Excel"}</button>
-  </div>`, { retour: () => retour('/'), exporter: (_, b) => patienter(b, exporter) });
+  montrer(`<div class="page">${titre('Télécharger le fichier Excel')}
+    ${fait ? message('bien', `Fichier téléchargé. Ouvre-le pour vérifier le pointage.`) : ''}
+    ${fait ? `<div class="fichier"><div>Nom du fichier<b>${h(fait)}</b></div><div>Dossier<b>Téléchargements</b>Sur certains téléphones : « Download ».</div></div>` : ''}
+    ${reste.length ? `${message('alerte', 'Listes à confirmer :')}<ul class="lignes">${reste.map((t) => `<li>${h(t)}</li>`).join('')}</ul>` : message('bien', 'Toutes les listes commencées sont confirmées.')}
+    ${fait ? `<button class="bouton fort" data-action="accueil">Retour à l'accueil</button>
+      <button class="lien" data-action="encore">Télécharger encore une fois</button>`
+    : `<p class="question">Télécharge le fichier Excel pour vérifier le pointage.</p>
+      <button class="bouton fort" data-action="telecharger">Télécharger le fichier Excel</button>`}
+  </div>`, { retour: () => retour('/'), accueil: () => versAccueil(), encore: lancerTelechargement, telecharger: (_, b) => patienter(b, produireExcel) });
 }
 
-async function exporter() {
+async function produireExcel() {
   await file;
   const { mois } = etat.fiche;
   const repas = {};
@@ -661,21 +667,21 @@ async function exporter() {
   if (!juste) throw new ErreurFiche("L'Excel produit n'est pas juste, il n'a pas été donné. Tes pointages sont toujours là. Fais une sauvegarde et demande de l'aide.");
 
   const nomDuMois = nomMois(mois).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
-  telecharger(`Fiche de pointage ${nomDuMois} - export du ${pourFichier()}.xlsx`, sortie, EXCEL, 'excel');
+  const nom = `Fiche de pointage ${nomDuMois} - ${pourFichier()}.xlsx`;
+  telecharger(nom, sortie, EXCEL);
   remplacerFiche(await enregistrer(() => stock.modifierFiche(mois, (f) => { f.dernierExport = new Date().toISOString(); })));
-  aller('/fichier', true);
+  ecranTelecharger(nom);
 }
 
 // Pas de bouton « Partager » : Chrome sur Android refuse d'envoyer les .xlsx et les .zip,
 // tout en répondant qu'il peut le faire.
-function ecranFichier() {
-  const { nom, genre } = dernierFichier;
-  const excel = genre === 'excel';
-  montrer(`<div class="page">${titre(excel ? 'Excel enregistré' : 'Sauvegarde enregistrée')}
+function ecranSauvegardeFaite() {
+  const { nom } = dernierFichier;
+  montrer(`<div class="page">${titre('Sauvegarde enregistrée')}
     <div class="fichier"><div>Nom du fichier<b>${h(nom)}</b></div><div>Dossier<b>Téléchargements</b>Sur certains téléphones : « Download ».</div></div>
     <h2>Pour l'envoyer par WhatsApp</h2>
-    <ol class="etapes">${['Ouvre la discussion et touche le <b>trombone</b>.', 'Touche <b>Document</b>.', `Choisis le fichier${excel ? '' : ' de sauvegarde'}, puis <b>envoie</b>.`].map((t, i) => `<li>${ETAPES[i]}<span>${i + 1}. ${t}</span></li>`).join('')}</ol>
-    ${excel ? '' : message('alerte', "Garde ce fichier ailleurs que sur ce téléphone. Il contient des noms et des numéros de téléphone : ne l'envoie qu'à une personne de confiance.")}
+    <ol class="etapes">${['Ouvre la discussion et touche le <b>trombone</b>.', 'Touche <b>Document</b>.', 'Choisis le fichier de sauvegarde, puis <b>envoie</b>.'].map((t, i) => `<li>${ETAPES[i]}<span>${i + 1}. ${t}</span></li>`).join('')}</ol>
+    ${message('alerte', "Garde ce fichier ailleurs que sur ce téléphone. Il contient des noms et des numéros de téléphone : ne l'envoie qu'à une personne de confiance.")}
     <button class="bouton fort" data-action="accueil">Retour à l'accueil</button>
     <button class="lien" data-action="encore">Enregistrer le fichier encore une fois</button>
   </div>`, {
@@ -687,14 +693,14 @@ function ecranFichier() {
 
 function ecranAutres() {
   montrer(`<div class="page">${titre('Autres fiches et sauvegarde')}
-    <button class="bouton" data-action="importer">Importer une autre fiche</button>
+    <button class="bouton" data-action="importer">Mettre le fichier d'un autre mois</button>
     ${etat.fiches.length > 1 ? `<div class="bloc"><h2>Revoir un mois</h2>${[...etat.fiches].reverse().map((f) => `<button class="bouton" data-action="mois" data-valeur="${f.mois}">${h(nomMois(f.mois))}${f.mois === etat.fiche.mois ? ' (affiché)' : ''}</button>`).join('')}</div>` : ''}
     <div class="bloc"><h2>Sauvegarde</h2><p>Pour tout retrouver si le téléphone est perdu ou remplacé.</p>
       ${etat.fiche ? '<button class="bouton" data-action="sauvegarder">Sauvegarder</button>' : ''}
       <button class="bouton" data-action="restaurer">Restaurer</button></div>
   </div>`, {
     retour: () => retour('/'),
-    importer: (_, b) => importer(b),
+    importer: () => aller('/importer'),
     mois: async (m) => { await stock.ecrireReglage('mois', m); await charger(); versAccueil(); },
     sauvegarder: () => aller('/sauvegarder'),
     restaurer: (_, b) => choisirSauvegarde(b),
@@ -703,15 +709,15 @@ function ecranAutres() {
 
 function ecranSauvegarder() {
   montrer(`<div class="page">${titre('Sauvegarder')}
-    <p>Le fichier contient tout : les fiches, les repas, l'ordre des noms, les confirmations et les raisons.</p>
+    <p>Le fichier contient tout : les fiches, les repas, l'ordre des noms et les confirmations.</p>
     ${message('alerte', "Attention : ce fichier contient des noms et des numéros de téléphone. Ne l'envoie qu'à une personne de confiance.")}
     <button class="bouton fort" data-action="oui">Sauvegarder</button>
   </div>`, {
     retour: () => retour('/autres'),
     oui: (_, b) => patienter(b, async () => {
       await file;
-      telecharger(`Sauvegarde repas ${pourFichier()}.zip`, await creerSauvegarde(await stock.toutLire(), zipOutil()), 'application/zip', 'sauvegarde');
-      aller('/fichier', true);
+      telecharger(`Sauvegarde repas ${pourFichier()}.zip`, await creerSauvegarde(await stock.toutLire(), zipOutil()), 'application/zip');
+      aller('/sauvegardee', true);
     }),
   });
 }

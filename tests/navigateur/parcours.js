@@ -39,35 +39,55 @@ const lisible = async (ou) => {
   const d = await c.js(`(() => { const r = []; if (document.documentElement.scrollWidth > innerWidth) r.push('déborde ' + document.documentElement.scrollWidth);
     for (const e of document.querySelectorAll('#ecran *')) { if (!e.offsetParent || e.closest('svg')) continue; const s = getComputedStyle(e);
       if ([...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) && parseFloat(s.fontSize) < 16) r.push('petit texte: ' + e.textContent.slice(0, 30));
-      if (e.matches('button,summary,input:not([type=radio]),.choix label') && e.getBoundingClientRect().height < 47.5) r.push('trop bas: ' + (e.innerText || e.id)); } return [...new Set(r)]; })()`);
+      if (e.matches('button,summary,select,input:not([type=radio]),.choix label') && e.getBoundingClientRect().height < 47.5) r.push('trop bas: ' + (e.innerText || e.id)); } return [...new Set(r)]; })()`);
   assert.deepEqual(d, [], ou);
 };
+const choisirMois = (m) => c.js(`(() => { const e = document.querySelector('#mois'); e.value = '${m}'; if (e.value !== '${m}') throw new Error('mois absent'); })()`);
+/** Dépose le fichier, pour le bon mois, et confirme. */
+const deposer = async (f) => { await choisirMois('2026-12'); await c.choisir('Choisir le fichier Excel', f); await c.toucher('Oui, je confirme'); };
 const visible = (sel) => c.js(`(() => { const z = document.querySelector('.resultats').getBoundingClientRect(); return [...document.querySelectorAll(${JSON.stringify(sel)})].filter((e) => { const r = e.getBoundingClientRect(); return r.top >= z.top - 1 && r.bottom <= Math.min(z.bottom, innerHeight) + 1; }).length; })()`);
 
 try {
   await c.taille(360, 740);
-  await etape('première ouverture : un seul bouton', async () => {
+  await etape('première ouverture : le mois, puis un seul bouton', async () => {
     await c.aller(URL_APPLI);
-    await voir('Importer ma fiche Excel');
+    await voir('Dépose ici le fichier Excel du mois de :');
     assert.equal(await c.js("document.querySelectorAll('.bouton').length"), 1);
+    assert.equal(await c.js("document.querySelector('#mois').value"), new Date().toLocaleDateString('sv').slice(0, 7), 'le mois en cours est proposé');
     await voir('prête à marcher sans internet');
     await lisible('première ouverture');
     await photo('01-premiere-ouverture');
   });
   await etape('mauvais fichier : message simple', async () => {
     const f = join(tmp, 'faux.xlsx'); writeFileSync(f, 'bonjour');
-    await c.choisir('Importer ma fiche', f);
+    await c.choisir('Choisir le fichier Excel', f);
     await voir("n'est pas une fiche Excel");
   });
-  await etape('importer la fiche', async () => {
-    await c.choisir('Importer ma fiche', fiche);
-    await voir('335 personnes');
-    await voir('Mercredi 23 décembre'.toLowerCase().slice(1));
+  await etape('mauvais mois : prévenu avant de travailler', async () => {
+    await choisirMois('2026-10');
+    await c.choisir('Choisir le fichier Excel', fiche);
+    await voir("Tu as choisi le mois d'octobre 2026, mais ce fichier est celui du mois de décembre 2026.");
+    await lisible('mauvais mois');
+    await photo('03-mauvais-mois');
+    await c.toucher('Choisir un autre fichier');
+    assert.equal(await c.js("document.querySelector('#mois').value"), '2026-10');
+  });
+  await etape('déposer la fiche : confirmer le fichier et le mois', async () => {
+    await choisirMois('2026-12');
+    await c.choisir('Choisir le fichier Excel', fiche);
+    await voir("Tu confirmes que c'est avec ce fichier que nous allons travailler pour le mois de décembre 2026 ?");
+    await voir('fiche-inventee.xlsx'); await voir('335 personnes');
+    await lisible('confirmer le fichier');
+    await photo('02-confirmer-le-fichier');
+    await c.toucher('Non, choisir un autre fichier');
+    await voir('Dépose ici');
+    await deposer(fiche);
+    await voir('Fichier prêt : 335 personnes');
+    await jour(23);
     await lisible('accueil');
-    await photo('02-accueil');
+    await photo('04-accueil');
     await jour(21);
     await voir('À confirmer');
-    await photo('03-accueil-jour-a-confirmer');
   });
   await etape('pointer : curseur prêt, clavier gardé, message et compteur', async () => {
     await jour(22);
@@ -79,13 +99,13 @@ try {
     await c.taper('zoriba');
     assert.ok(await visible('.personne') >= 2, 'au moins 2 noms visibles avec le clavier');
     await lisible('pointage clavier ouvert');
-    await photo('04-pointage-clavier-ouvert');
+    await photo('05-pointage-clavier-ouvert');
     await c.js("document.querySelector('#nom').value=''; document.querySelector('#nom').dispatchEvent(new Event('input'))");
     await pointer(nomInvente(3));
     assert.equal(await c.js('document.activeElement.id'), 'nom', 'le clavier reste ouvert');
     assert.equal(await c.js("document.querySelector('#nom').value"), '');
     await voir(`1. ${nomInvente(3)}, pointé`);
-    await photo('05-pointage-message');
+    await photo('06-pointage-message');
   });
   await etape('déjà pointé : pas compté deux fois ; double appui : une seule personne', async () => {
     await c.taper(nomInvente(3));
@@ -108,7 +128,7 @@ try {
     assert.equal(await c.js("document.querySelectorAll('.personne').length"), 1);
     assert.equal(await c.js("document.querySelector('.personne .nom').textContent"), nomInvente(77));
     await c.taille(360, 740);
-    await photo('06-recherche-telephone');
+    await photo('07-recherche-telephone');
     await c.touche('Enter', 13);
     await c.jusqua("+document.querySelector('.compteur').textContent === 2");
     
@@ -118,13 +138,12 @@ try {
     await c.toucher('Ajouter ce nom');
     await voir("C'est peut-être");
     await lisible('nouveau nom');
-    await photo('07-nouveau-nom-proches');
+    await photo('08-nouveau-nom-proches');
     await c.toucher('css:[data-action=retour]');
     await c.jusqua("document.querySelector('#nom').value === 'TANDRICO BOSSANGO'");
     await c.js("document.querySelector('#nom').value=''; document.querySelector('#nom').dispatchEvent(new Event('input'))");
     await c.taper('VUKANGI DELORME');
     await voir('Aucun nom ne correspond');
-    await photo('08-aucun-nom');
     await c.toucher('Ajouter ce nom');
     await c.toucher('Sexe, âge');
     await c.toucher('Femme');
@@ -172,71 +191,59 @@ try {
     assert.deepEqual(await c.js("[...document.querySelectorAll('.personne .nom')].map((e) => e.textContent)"), attendus);
     await c.toucher("Ajouter quelqu'un");
   });
-  await etape('63 pointés, 64 sur le papier : il manque 1, confirmé avec une raison', async () => {
+  const lesNoms = () => c.js("[...document.querySelectorAll('.personne .nom')].map((e) => e.textContent)");
+  await etape('63 pointés, 64 sur le papier : vérifier la liste dans l\'ordre, ajouter, confirmer', async () => {
     const t = Date.now(); let n = 6;
-    for (let i = 160; n < 63; i++, n++) await pointer(nomInvente(i));
+    for (let i = 160; n < 63; i++, n++) { await pointer(nomInvente(i)); attendus.push(nomInvente(i)); }
     console.log(`   57 noms de suite en ${Math.round((Date.now() - t) / 1000)} s (dont l'attente contre le double appui)`);
-    await c.taille(360, 640);
     await c.toucher("J'ai terminé");
     await voir('63 personnes pointées');
     await voir('Est-ce le même nombre que sur ta liste papier ?');
+    assert.equal(await c.js("document.querySelectorAll('input').length"), 0, 'aucun nombre ni raison à écrire');
     await lisible('fin');
     await photo('11-fin-de-liste');
-    await c.toucher("Non, ce n'est pas pareil");
-    await c.taper('64');
-    await photo('12-nombre-du-papier');
-    await c.toucher('Comparer');
-    await voir('Il manque 1 personne');
-    await lisible('écart');
-    await photo('13-il-manque-1');
-    await c.toucher('Confirmer quand même');
-    await lisible('raison');
-    await photo('14-raison');
-    await c.toucher('Nom écrit deux fois');
-    await voir('Midi confirmé : 63 personnes');
-    await voir('Papier : 64 (nom écrit deux fois)');
-    await c.taille(360, 740);
-    await photo('15-accueil-confirme-avec-raison');
+    await c.toucher('Non, vérifier la liste');
+    await voir("dans ton ordre");
+    assert.deepEqual(await lesNoms(), attendus);
+    assert.ok(await c.js("(() => { const e = document.querySelector('.bande > span'); return e.scrollHeight <= e.clientHeight + 1; })()"), 'consigne entière');
+    await lisible('vérifier');
+    await photo('12-verifier-la-liste');
+    await c.toucher("Ajouter quelqu'un");
+    await pointer(nomInvente(300)); attendus.push(nomInvente(300));
+    await c.toucher("J'ai terminé");
+    await voir('64 personnes pointées');
+    await c.toucher('Oui, je confirme', { fois: 2 });
+    await voir('Midi confirmé : 64 personnes');
+    await voir('64 personnes Confirmé');
+    await photo('13-accueil-confirme');
     assert.ok(await c.js('history.state.n === history.state.accueil'), 'retour ne ramène pas dans une étape finie');
-    await c.recharger(); await jour(22);
-    await c.toucher('css:.case.midi'); await c.toucher("J'ai terminé"); await c.toucher("Non, ce n'est pas pareil"); await c.taper('70'); await c.toucher('Comparer');
-    await voir('Il manque 7 personnes');
-    await c.aller(`${URL_APPLI}?x#/jour/2026-12-22`);
-    await voir('63 personnes À confirmer'); // un autre nombre du papier annule la confirmation
-    await c.toucher('css:.case.midi'); await c.toucher("J'ai terminé"); await c.toucher("Non, ce n'est pas pareil"); await c.taper('64'); await c.toucher('Comparer');
-    await c.toucher('Confirmer quand même', { fois: 2 }); await voir('Pourquoi le nombre'); await c.toucher('Nom écrit deux fois');
-    await voir('Papier : 64 (nom écrit deux fois)');
   });
   await etape('retirer une personne d\'une liste confirmée : à confirmer de nouveau', async () => {
     await c.toucher('css:.case.midi');
-    await voir('Raison : nom écrit deux fois');
-    await photo('16-liste-confirmee');
-    await c.toucher('css:.retirer');
+    await voir('Liste confirmée');
+    await photo('14-liste-confirmee');
+    await c.toucher('css:.retirer'); attendus.shift();
     await voir('à confirmer de nouveau');
     await c.toucher('css:[data-action=retour]');
-    await voir('62 personnes À confirmer');
+    await voir('63 personnes À confirmer');
   });
-  await etape('64 pointés, 64 sur le papier : confirmé ; une personne en trop', async () => {
+  await etape('une personne en trop : retirée pendant la vérification, puis « Je confirme », sans raison', async () => {
     await c.toucher('css:.case.midi');
-    await pointer(nomInvente(300)); await pointer(nomInvente(301));
+    await pointer(nomInvente(301)); await pointer(nomInvente(302)); attendus.push(nomInvente(301));
     await c.toucher("J'ai terminé");
-    await voir('64 personnes pointées');
-    await c.toucher("Non, ce n'est pas pareil"); await c.taper('63'); await c.toucher('Comparer');
-    await voir('Il y a 1 personne en trop');
-    await c.toucher('Vérifier la liste');
-    await voir("Ajouter quelqu'un");
-    await c.toucher("J'ai terminé");
-    await voir('64 personnes pointées');
-    await c.toucher('Oui, confirmer');
+    await c.toucher('Non, vérifier la liste');
+    await c.toucher('css:.personnes li:last-child .retirer');
+    await voir('retiré');
+    await c.toucher('Je confirme');
     await voir('Midi confirmé : 64 personnes');
-    await voir('Confirmé');
-    assert.ok(!(await c.texte()).includes('Papier :'));
+    await c.recharger(); await jour(22);
+    await voir('64 personnes Confirmé');
   });
   await etape('liste vide : impossible à confirmer', async () => {
     await c.toucher('css:.case.soir');
     await c.toucher("J'ai terminé");
     await voir('Tu ne peux pas confirmer une liste vide');
-    assert.ok(!(await c.texte()).includes('Oui, confirmer'));
+    assert.ok(!(await c.texte()).includes('je confirme'));
     await c.toucher('css:[data-action=retour]'); await c.toucher('css:[data-action=retour]');
   });
   await etape('pointer le 31 décembre (soir), et le matin', async () => {
@@ -253,16 +260,19 @@ try {
     await voir('2 personnes');
   });
   let exporte;
-  await etape('exporter sans internet : avertissement, fichier juste, explication WhatsApp', async () => {
-    await c.toucher("Exporter l'Excel");
+  await etape('télécharger sans internet : listes à confirmer, fichier juste, nom et dossier', async () => {
+    await voir('Pas encore téléchargé');
+    await c.toucher('Télécharger le fichier Excel');
+    await voir('Listes à confirmer');
     await voir('Du 1er au 4 décembre : matin, midi, soir');
     await voir('Le 31 décembre : matin, soir');
-    await lisible('export');
-    await photo('19-export-avertissement');
-    await c.toucher('Exporter quand même');
-    await voir('Excel enregistré');
-    await lisible('fichier');
-    await photo('20-export-fait');
+    await voir('Télécharge le fichier Excel pour vérifier le pointage.');
+    await lisible('télécharger');
+    await photo('19-telecharger');
+    await c.toucher('css:.bouton.fort');
+    await voir('Fichier téléchargé.');
+    await lisible('téléchargé');
+    await photo('20-telecharge');
     exporte = await attendreFichier('Fiche de pointage');
     assert.ok((await c.texte()).includes(exporte.split(/[\\/]/).at(-1)), 'le nom affiché est celui du fichier');
     const f = await lireFiche(readFileSync(exporte), JSZip);
@@ -270,8 +280,9 @@ try {
     assert.equal(f.personnes.at(-1).nom, 'VUKANGI DELORME');
     assert.equal(f.repas['2026-12-22'].midi.length, 64);
     assert.equal(f.repas['2026-12-31'].soir.length, 2);
+    assert.ok(!(await c.texte()).includes('WhatsApp'));
     await c.toucher("Retour à l'accueil");
-    await voir('Dernier export : mercredi 23 décembre');
+    await voir('Dernier téléchargement :');
   });
   let sauvegarde;
   await etape('sauvegarder', async () => {
@@ -289,13 +300,14 @@ try {
   });
   await etape('réimporter le même mois : demande avant de remplacer', async () => {
     await c.toucher('Autres fiches et sauvegarde');
-    await c.choisir('Importer une autre fiche', fiche);
+    await c.toucher("Mettre le fichier d'un autre mois"); await lisible('autre mois');
+    await deposer(fiche);
     await voir('Remplacer la fiche ?');
     await photo('24-remplacer-la-fiche');
     await c.toucher('Garder ma fiche actuelle');
     await jour(22); await voir('64 personnes');
     await c.toucher('Autres fiches et sauvegarde');
-    await c.choisir('Importer une autre fiche', exporte);
+    await c.toucher("Mettre le fichier d'un autre mois"); await deposer(exporte);
     await c.toucher('Remplacer par la nouvelle');
     await voir('336 personnes');
     await jour(22);
@@ -315,8 +327,8 @@ try {
   await etape('rappel d\'export après plus de 3 jours', async () => {
     await c.js(`new Promise((ok) => { const r = indexedDB.open('repas-caritas'); r.onsuccess = () => { const t = r.result.transaction('fiches', 'readwrite'); const s = t.objectStore('fiches'); s.get('2026-12').onsuccess = (e) => { const f = e.target.result; f.dernierExport = new Date(Date.now() - 5 * 864e5).toISOString(); s.put(f); }; t.oncomplete = () => { r.result.close(); ok(); }; }; })`);
     await c.recharger();
-    await voir('le dernier export date de 5 jours');
-    await photo('26-rappel-export');
+    await voir("la dernière fois, c'était il y a 5 jours");
+    await photo('26-rappel');
   });
   await etape('bouton retour du téléphone', async () => {
     await jour(22); await c.toucher('css:.case.soir');
@@ -326,14 +338,14 @@ try {
   assert.deepEqual(c.erreurs.filter((e) => !/sw\.js|ERR_CONNECTION/.test(e)), []);
   await c.tuer();
 
-  await etape('restaurer sur un téléphone neuf : ordre, confirmations et raison', async () => {
+  await etape('restaurer sur un téléphone neuf : ordre et confirmations', async () => {
     serveur = await demarrer();
     c = await ouvrirChrome(neuf, dl);
     await c.taille(360, 740);
     await c.aller(URL_APPLI);
     await c.choisir("J'ai une sauvegarde", sauvegarde);
     await voir('Restaurer cette sauvegarde ?');
-    await c.recharger(); await voir('Importer ma fiche Excel');
+    await c.recharger(); await voir('Dépose ici');
     await c.choisir("J'ai une sauvegarde", sauvegarde);
     await c.toucher('css:.bouton.fort');
     await voir('Sauvegarde restaurée');
@@ -341,7 +353,7 @@ try {
     await voir('64 personnes Confirmé');
     await c.toucher('css:.case.midi');
     const noms = await c.js("[...document.querySelectorAll('.personne .nom')].map((e) => e.textContent)");
-    assert.deepEqual(noms.slice(0, 5), attendus.slice(1)); // le premier a été retiré après confirmation
+    assert.deepEqual(noms.slice(0, 64), attendus);
   });
   await etape('grand écran d\'ordinateur', async () => {
     await c.S('Emulation.setDeviceMetricsOverride', { width: 1280, height: 760, deviceScaleFactor: 1, mobile: false });
@@ -355,8 +367,8 @@ try {
     await c.taille(360, 740);
     await c.aller(`http://telephone.test:${PORT}/`);
     assert.equal(await c.js('isSecureContext'), false);
-    await c.choisir('Importer ma fiche', fiche);
-    await voir('335 personnes');
+    await deposer(fiche);
+    await voir('Fichier prêt');
     await c.toucher('css:.case.midi');
     await pointer(nomInvente(5));
     await c.recharger();

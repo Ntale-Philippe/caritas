@@ -34,7 +34,7 @@ async function transaction(noms, mode, fn) {
 
 export const cleListe = (date, repas) => `${date}|${repas}`;
 export const listeVide = (cle) => ({
-  cle, mois: cle.slice(0, 7), date: cle.slice(0, 10), repas: cle.slice(11), ids: [], confirmee: false, papier: null, raison: '',
+  cle, mois: cle.slice(0, 7), date: cle.slice(0, 10), repas: cle.slice(11), ids: [], confirmee: false,
 });
 
 export const lireFiches = () => transaction(['fiches'], 'readonly', (f) => attendre(f.getAll()));
@@ -98,7 +98,6 @@ export function pointerDans(liste, id, position = liste.ids.length) {
   if (liste.ids.includes(id)) return false;
   liste.ids.splice(position, 0, id);
   liste.confirmee = false;
-  liste.raison = '';
   return true;
 }
 export function retirerDe(liste, id) {
@@ -106,7 +105,6 @@ export function retirerDe(liste, id) {
   if (i < 0) return false;
   liste.ids.splice(i, 1);
   liste.confirmee = false;
-  liste.raison = '';
   return true;
 }
 

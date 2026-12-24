@@ -11,29 +11,32 @@ export async function ouvrirChrome(profil, telechargements) {
   mkdirSync(telechargements, { recursive: true });
   const portFichier = join(profil, 'DevToolsActivePort');
   rmSync(portFichier, { force: true });
-  const proc = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profil}`, '--no-first-run', '--no-default-browser-check', '--lang=fr', '--disable-extensions', '--disable-background-networking', '--disable-sync', '--host-resolver-rules=MAP telephone.test 127.0.0.1', 'about:blank'], { stdio: 'ignore' });
+  const proc = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profil}`, '--no-first-run', '--no-default-browser-check', '--lang=fr', '--disable-extensions', '--disable-background-networking', '--disable-sync', '--disable-gpu', '--renderer-process-limit=1', '--host-resolver-rules=MAP telephone.test 127.0.0.1', 'about:blank'], { stdio: 'ignore' });
   for (let i = 0; i < 100 && !existsSync(portFichier); i++) await pause(100);
   await pause(100);
   const [port, chemin] = readFileSync(portFichier, 'utf8').trim().split('\n');
   const ws = new WebSocket(`ws://127.0.0.1:${port}${chemin}`);
+  ws.onclose = () => { for (const { non } of attente.values()) non(new Error('Chrome fermé')); };
   await new Promise((ok, non) => { ws.onopen = ok; ws.onerror = non; });
   let n = 0;
   const attente = new Map();
   const erreurs = [];
   const ecoutes = [];
+  const evenement = (method) => new Promise((ok, non) => { const t = setTimeout(() => non(new Error(`Chrome : ${method} jamais arrivé`)), 20000); ecoutes.push({ method, ok: (x) => { clearTimeout(t); ok(x); } }); });
   ws.onmessage = ({ data }) => {
     const m = JSON.parse(data);
+    if (m.method === 'Inspector.targetCrashed') { console.log('✖ Chrome a planté (mémoire ?)'); process.exit(3); }
     if (m.id) { const { ok, non } = attente.get(m.id); attente.delete(m.id); if (m.error) non(new Error(m.error.message)); else ok(m.result); return; }
     if (m.method === 'Runtime.exceptionThrown') erreurs.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
     if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') erreurs.push(`${m.params.entry.text} ${m.params.entry.url ?? ''}`);
     if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') erreurs.push(m.params.args.map((a) => a.description ?? a.value).join(' '));
     for (const e of [...ecoutes]) if (e.method === m.method) { ecoutes.splice(ecoutes.indexOf(e), 1); e.ok(m.params); }
   };
-  const envoyer = (method, params = {}, sessionId) => new Promise((ok, non) => { attente.set(++n, { ok, non }); ws.send(JSON.stringify({ id: n, method, params, sessionId })); });
+  const envoyer = (method, params = {}, sessionId) => new Promise((ok, non) => { const t = setTimeout(() => non(new Error(`Chrome ne répond plus : ${method} ${JSON.stringify(params).slice(0, 200)}`)), 15000); attente.set(++n, { ok: (r) => { clearTimeout(t); ok(r); }, non: (e) => { clearTimeout(t); non(e); } }); ws.send(JSON.stringify({ id: n, method, params, sessionId })); });
   const { targetInfos } = await envoyer('Target.getTargets');
   const { sessionId } = await envoyer('Target.attachToTarget', { targetId: targetInfos.find((t) => t.type === 'page').targetId, flatten: true });
   const S = (m, p) => envoyer(m, p, sessionId);
-  await Promise.all(['Page', 'Runtime', 'Log', 'DOM'].map((d) => S(`${d}.enable`)));
+  await Promise.all(['Page', 'Runtime', 'Log', 'DOM', 'Inspector'].map((d) => S(`${d}.enable`)));
   // Note l'heure du dernier changement à l'écran : l'appli ignore un appui trop rapproché.
   await S('Page.addScriptToEvaluateOnNewDocument', { source: "window.__vu = 0; new MutationObserver((l) => { if (l.some((m) => m.target.id === 'ecran' || m.target.className === 'compteur')) window.__vu = performance.now(); }).observe(document, { childList: true, subtree: true });" });
   await envoyer('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: telechargements, eventsEnabled: true });
@@ -61,8 +64,8 @@ export async function ouvrirChrome(profil, telechargements) {
   };
   return {
     js, jusqua, toucher, S, erreurs, pause,
-    aller: async (url) => { const p = new Promise((ok) => ecoutes.push({ method: 'Page.loadEventFired', ok })); await S('Page.navigate', { url }); await p; await jusqua("document.querySelector('#ecran').children.length", 'appli affichée'); },
-    recharger: async () => { const p = new Promise((ok) => ecoutes.push({ method: 'Page.loadEventFired', ok })); await S('Page.reload'); await p; await jusqua("document.querySelector('#ecran').children.length", 'appli affichée'); },
+    aller: async (url) => { const p = evenement('Page.loadEventFired'); await S('Page.navigate', { url }); await p; await jusqua("document.querySelector('#ecran').children.length", 'appli affichée'); },
+    recharger: async () => { const p = evenement('Page.loadEventFired'); await S('Page.reload'); await p; await jusqua("document.querySelector('#ecran').children.length", 'appli affichée'); },
     taper: async (t) => { const debut = t.slice(0, -4); if (debut) await S('Input.insertText', { text: debut }); for (const c of t.slice(-4)) await S('Input.insertText', { text: c }); await pause(40); },
     touche: async (key, code) => { for (const type of ['keyDown', 'keyUp']) await S('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: code, text: key === 'Enter' && type === 'keyDown' ? '\r' : undefined }); await pause(60); },
     texte: () => js('document.body.innerText'),
@@ -70,7 +73,7 @@ export async function ouvrirChrome(profil, telechargements) {
     photo: async (chemin) => { await pause(120); writeFileSync(chemin, Buffer.from((await S('Page.captureScreenshot', { format: 'png' })).data, 'base64')); },
     choisir: async (quoi, fichier) => {
       await S('Page.setInterceptFileChooserDialog', { enabled: true });
-      const p = new Promise((ok) => ecoutes.push({ method: 'Page.fileChooserOpened', ok }));
+      const p = evenement('Page.fileChooserOpened');
       await toucher(quoi);
       const { backendNodeId } = await p;
       await S('DOM.setFileInputFiles', { files: [fichier], backendNodeId });
