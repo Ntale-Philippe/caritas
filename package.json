@@ -5,6 +5,7 @@
   "scripts": {
     "test": "node --test tests/*.test.js",
     "version": "node outils/version.js",
+    "paquet": "node outils/paquet.js",
     "essayer": "node outils/essayer.js",
     "telephone": "node outils/essayer.js --telephone"
   }
