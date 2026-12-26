@@ -449,9 +449,34 @@ try {
     await c.S('Emulation.setDeviceMetricsOverride', { width: 1280, height: 760, deviceScaleFactor: 1, mobile: false });
     await c.js("location.hash = '#/pointage/2026-12-22/midi'");
     await c.recharger();
+    await voir('clique sur le nom'); await voir('flèche');
+    assert.equal(await c.js("(() => { const e = document.querySelector('.bande > span'); return e.scrollHeight <= e.clientHeight + 1; })()"), true, 'consigne entière');
     await c.taper('ndekola');
+    const avant = await compteur();
+    const libres = await c.js("[...document.querySelectorAll('.personne')].map((e) => !e.classList.contains('faite'))");
+    const cible = libres.indexOf(true, 1); // pas le premier : on descend vraiment
+    const nomVise = await c.js(`document.querySelectorAll('.personne .nom')[${cible}].textContent`);
+    for (let i = 0; i <= cible; i++) await c.touche('ArrowDown', 40);
+    assert.equal(await c.js("document.querySelector('.visee .nom').textContent"), nomVise);
     await lisible('ordinateur');
     await photo('27-ordinateur');
+    await c.touche('Enter', 13); await c.touche('Enter', 13); // deux fois : une seule personne
+    await voir(`${avant + 1}. ${nomVise}, pointé`);
+    assert.equal(await compteur(), avant + 1);
+    assert.equal(await c.js('document.activeElement.id'), 'nom');
+    await c.touche('ArrowDown', 40); await c.taper('zoriba');
+    assert.equal(await c.js("document.querySelectorAll('.visee').length"), 0, 'le choix repart à zéro quand on tape');
+    await c.js("location.hash = '#/sauvegarde'"); await voir("si l'ordinateur est perdu"); await photo('28-ordinateur-sauvegarde');
+    await c.js("location.hash = '#/'"); await voir('Voir les mois'); await photo('29-ordinateur-accueil');
+  });
+  await etape('ordinateur : glisser le fichier sur la page', async () => {
+    const glisser = async (f) => { for (const type of ['dragEnter', 'dragOver', 'drop']) await c.S('Input.dispatchDragEvent', { type, x: 640, y: 400, data: { items: [], files: [f], dragOperationsMask: 1 } }); };
+    await glisser(fiche); // sur l'accueil : il ne se passe rien, la page reste là
+    await pause(300); await voir('Voir les mois');
+    await c.toucher('Voir les mois');
+    await glisser(fiche);
+    await voir("Tu confirmes que c'est avec ce fichier"); await voir('fiche-inventee.xlsx');
+    await c.toucher('Non, choisir un autre fichier'); await voir('Les mois');
   });
   await etape('essai par Wi-Fi (adresse sans https) : tout marche, sauf le mode sans internet', async () => {
     await c.taille(360, 740);

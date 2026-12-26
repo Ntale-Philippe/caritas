@@ -72,6 +72,8 @@ const jourCourt = format({ weekday: 'short' });
 const nomMois = (mois) => format({ month: 'long', year: 'numeric' })(`${mois}-01`);
 const duMois = (mois) => { const m = nomMois(mois); return `${/^[aeiouh]/.test(m) ? "d'" : 'de '}${m}`; }; // d'avril, de mai
 const moisPlus = (mois, n) => { const [a, m] = mois.split('-').map(Number); return new Date(Date.UTC(a, m - 1 + n, 1)).toISOString().slice(0, 7); };
+const surOrdi = () => matchMedia('(pointer: fine) and (min-width: 700px)').matches;
+const appareil = () => (surOrdi() ? 'ordinateur' : 'téléphone');
 const majuscule = (t) => t[0].toUpperCase() + t.slice(1);
 const nb2 = (n) => String(n).padStart(2, '0');
 const isoLocal = (d) => `${d.getFullYear()}-${nb2(d.getMonth() + 1)}-${nb2(d.getDate())}`;
@@ -234,7 +236,7 @@ function ecranVide() {
 function ecranMois() {
   const ouvert = etat.fiche.mois;
   montrer(`<div class="page">${titre('Les mois')}
-    <p>Touche un mois pour l'ouvrir.</p>
+    <p>${surOrdi() ? 'Clique sur' : 'Touche'} un mois pour l'ouvrir.</p>
     ${casesMois(ouvert, (m) => (m === ouvert ? ['pret', `${ICONES.ok}Ouvert`] : etat.fiches.some((f) => f.mois === m) ? ['pret', `${ICONES.ok}Prêt`] : ['', 'Vide']))}
     <button class="lien" data-action="choisir">Mettre un autre fichier Excel pour ${h(nomMois(ouvert))}</button>
   </div>`, {
@@ -443,7 +445,7 @@ function ecranPointage(date, repas) {
     ${hautRepas(date, repas, { boutons: `<button data-action="voir">Voir les pointés</button>${boutonFini}` })}
     <div class="recherche"><input id="nom" type="text" inputmode="text" enterkeyhint="done" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false"
       aria-label="Chercher un nom" placeholder="Nom ou fin du téléphone" value="${h(recherche.texte)}"></div>
-    <div class="bande" role="status"><span>Tape quelques lettres, puis touche le nom.</span></div>
+    <div class="bande" role="status"><span>${surOrdi() ? 'Tape quelques lettres, puis clique sur le nom. Ou descends avec la flèche ↓ et tape Entrée.' : 'Tape quelques lettres, puis touche le nom.'}</span></div>
     <div class="resultats"></div>
   </div>`, {
     retour: () => retour('/'),
@@ -464,7 +466,17 @@ function ecranPointage(date, repas) {
     bande.className = `bande ${type}`;
     bande.innerHTML = `<span>${texte}</span>${surAnnuler ? '<button data-action="annuler">Annuler</button>' : ''}`;
   };
+  let vise = -1; // nom choisi avec les flèches du clavier
+  const viser = (n) => {
+    const noms = [...zone.querySelectorAll('.personne')];
+    if (!noms.length) return;
+    noms[vise]?.classList.remove('visee');
+    vise = Math.max(0, Math.min(n, noms.length - 1));
+    noms[vise].classList.add('visee');
+    noms[vise].scrollIntoView({ block: 'nearest' });
+  };
   const lister = () => {
+    vise = -1;
     const l = liste(date, repas);
     const rangs = new Map(l.ids.map((id, i) => [id, i + 1]));
     const texte = champ.value.trim();
@@ -515,9 +527,13 @@ function ecranPointage(date, repas) {
 
   champ.addEventListener('input', () => { recherche.texte = champ.value; lister(); zone.scrollTop = 0; });
   champ.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); return viser(vise + (e.key === 'ArrowDown' ? 1 : -1)); }
     if (e.key !== 'Enter') return;
     e.preventDefault();
-    // Entrée pointe seulement s'il y a un seul nom possible.
+    if (e.repeat) return; // touche restée appuyée
+    // Entrée pointe le nom choisi avec les flèches, ou le seul nom possible.
+    const choisi = zone.querySelector('.visee');
+    if (choisi) return pointer(choisi.dataset.valeur);
     const trouves = lister();
     if (champ.value.trim() && trouves.length === 1) pointer(trouves[0].id);
   });
@@ -739,7 +755,7 @@ function ecranTelecharger(fait = '') {
   const reste = listesAConfirmer();
   montrer(`<div class="page">${titre('Télécharger le fichier Excel')}
     ${fait ? message('bien', `Fichier téléchargé. Ouvre-le pour vérifier le pointage.`) : ''}
-    ${fait ? `<div class="fichier"><div>Nom du fichier<b>${h(fait)}</b></div><div>Dossier<b>Téléchargements</b>Sur certains téléphones : « Download ».</div></div>` : ''}
+    ${fait ? `<div class="fichier"><div>Nom du fichier<b>${h(fait)}</b></div><div>Dossier<b>Téléchargements</b>${surOrdi() ? '' : 'Sur certains téléphones : « Download ».'}</div></div>` : ''}
     ${reste.length ? `${message('alerte', 'Listes à confirmer :')}<ul class="lignes">${reste.map((t) => `<li>${h(t)}</li>`).join('')}</ul>` : message('bien', 'Toutes les listes commencées sont confirmées.')}
     ${fait ? `<button class="bouton fort" data-action="accueil">Retour à l'accueil</button>
       <button class="lien" data-action="encore">Télécharger encore une fois</button>`
@@ -773,10 +789,10 @@ async function produireExcel() {
 function ecranSauvegardeFaite() {
   const { nom } = dernierFichier;
   montrer(`<div class="page">${titre('Sauvegarde enregistrée')}
-    <div class="fichier"><div>Nom du fichier<b>${h(nom)}</b></div><div>Dossier<b>Téléchargements</b>Sur certains téléphones : « Download ».</div></div>
+    <div class="fichier"><div>Nom du fichier<b>${h(nom)}</b></div><div>Dossier<b>Téléchargements</b>${surOrdi() ? '' : 'Sur certains téléphones : « Download ».'}</div></div>
     <h2>Pour l'envoyer par WhatsApp</h2>
-    <ol class="etapes">${['Ouvre la discussion et touche le <b>trombone</b>.', 'Touche <b>Document</b>.', 'Choisis le fichier de sauvegarde, puis <b>envoie</b>.'].map((t, i) => `<li>${ETAPES[i]}<span>${i + 1}. ${t}</span></li>`).join('')}</ol>
-    ${message('alerte', "Garde ce fichier ailleurs que sur ce téléphone. Il contient des noms et des numéros de téléphone : ne l'envoie qu'à une personne de confiance.")}
+    <ol class="etapes">${[surOrdi() ? 'Ouvre la discussion et clique sur le <b>+</b> ou le <b>trombone</b>.' : 'Ouvre la discussion et touche le <b>trombone</b>.', `${surOrdi() ? 'Clique sur' : 'Touche'} <b>Document</b>.`, 'Choisis le fichier de sauvegarde, puis <b>envoie</b>.'].map((t, i) => `<li>${ETAPES[i]}<span>${i + 1}. ${t}</span></li>`).join('')}</ol>
+    ${message('alerte', `Garde ce fichier ailleurs que sur cet appareil${surOrdi() ? ', par exemple sur une clé USB' : ''}. Il contient des noms et des numéros de téléphone : ne le donne qu'à une personne de confiance.`)}
     <button class="bouton fort" data-action="accueil">Retour à l'accueil</button>
     <button class="lien" data-action="encore">Enregistrer le fichier encore une fois</button>
   </div>`, {
@@ -788,7 +804,7 @@ function ecranSauvegardeFaite() {
 
 function ecranSauvegarde() {
   montrer(`<div class="page">${titre('Sauvegarde')}
-    <p>Pour tout retrouver si le téléphone est perdu ou remplacé.</p>
+    <p>Pour tout retrouver si ${surOrdi() ? "l'" : 'le '}${appareil()} est perdu ou remplacé.</p>
     ${etat.fiche ? '<button class="bouton" data-action="sauvegarder">Sauvegarder</button>' : ''}
     <button class="bouton" data-action="restaurer">Restaurer</button>
   </div>`, {

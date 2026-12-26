@@ -98,6 +98,7 @@ button:active { filter: brightness(.92); }
 .personne .info { color: var(--gris); }
 .personne .deja { display: inline-flex; align-items: center; gap: 6px; color: var(--vert); font-weight: 600; white-space: nowrap; }
 .personne.faite .nom { font-weight: 400; color: var(--gris); }
+.personne.visee { background: var(--clair); box-shadow: inset 5px 0 0 var(--encre); padding-left: 14px; }
 .numero { flex: none; min-width: 36px; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
 .retirer { flex: none; min-height: 48px; padding: 0 12px; border: 2px solid var(--encre); border-radius: 10px; background: #fff; font-weight: 600; }
 .resultats .bouton { margin-top: 16px; }
