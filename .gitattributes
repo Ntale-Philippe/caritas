@@ -2,3 +2,5 @@
 *.min.js -text
 *.png binary
 *.cmd -text
+*.ps1 -text
+outils/installation/* -text

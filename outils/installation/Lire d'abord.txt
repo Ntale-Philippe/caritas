@@ -1,0 +1,18 @@
+﻿INSTALLER L'APPLI « REPAS CHAUDS »
+
+Une seule fois :
+
+1. Si le dossier est un fichier zip : clic droit dessus, puis « Extraire tout ».
+2. Ouvre le dossier, puis double-clique sur « Installer Repas chauds ».
+3. Si Windows affiche « Windows a protégé votre ordinateur » :
+   clique sur « Informations complémentaires », puis « Exécuter quand même ».
+4. Attends « C'EST PRÊT » dans la fenêtre noire, puis ferme-la.
+
+Tous les jours :
+
+Ouvre l'appli avec l'icône « Repas chauds » du Bureau. Pas besoin d'internet.
+
+À ne jamais faire : effacer les données du navigateur. Les pointages partiraient avec.
+
+Chaque semaine : en bas de l'accueil, « Sauvegarde », puis « Sauvegarder ».
+Copie le fichier sur une clé USB et garde-la en lieu sûr.

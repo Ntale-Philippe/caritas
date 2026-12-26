@@ -6,12 +6,12 @@ import { join } from 'node:path';
 const CHROME = [process.env.CHROME, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/google-chrome', '/usr/bin/chromium'].find((c) => c && existsSync(c));
 export const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function ouvrirChrome(profil, telechargements) {
+export async function ouvrirChrome(profil, telechargements, page = 'about:blank') {
   mkdirSync(profil, { recursive: true });
   mkdirSync(telechargements, { recursive: true });
   const portFichier = join(profil, 'DevToolsActivePort');
   rmSync(portFichier, { force: true });
-  const proc = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profil}`, '--no-first-run', '--no-default-browser-check', '--lang=fr', '--disable-extensions', '--disable-background-networking', '--disable-sync', '--disable-gpu', '--renderer-process-limit=1', '--host-resolver-rules=MAP telephone.test 127.0.0.1', 'about:blank'], { stdio: 'ignore' });
+  const proc = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profil}`, '--no-first-run', '--no-default-browser-check', '--lang=fr', '--disable-extensions', '--disable-background-networking', '--disable-sync', '--disable-gpu', '--renderer-process-limit=1', '--host-resolver-rules=MAP telephone.test 127.0.0.1', page], { stdio: 'ignore' });
   for (let i = 0; i < 100 && !existsSync(portFichier); i++) await pause(100);
   await pause(100);
   const [port, chemin] = readFileSync(portFichier, 'utf8').trim().split('\n');
